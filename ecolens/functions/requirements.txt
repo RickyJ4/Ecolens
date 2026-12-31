@@ -1,6 +1,5 @@
 firebase-functions
 firebase-admin
-google-genai
 requests
 functions-framework
 geopy

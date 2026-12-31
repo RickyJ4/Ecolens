@@ -94,3 +94,12 @@ Map<String, dynamic>? _decodePayload(dynamic data) {
   }
   return null;
 }
+
+/// While a Flutter overlay (the side menu) covers the map, the map iframe must
+/// not take the taps meant for the overlay's dimmed backdrop: a platform view
+/// swallows pointer events, so tapping outside the menu never closed it.
+void setWebMapInteractive(bool on) {
+  final frame = _findMapFrame();
+  if (frame == null) return;
+  frame.style.pointerEvents = on ? '' : 'none';
+}

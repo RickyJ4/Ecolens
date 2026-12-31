@@ -3,7 +3,7 @@
 //
 // MapLibre styles are JSON, so instead of shipping a 300KB fork of
 // OpenFreeMap Liberty we fetch it at runtime and re-tone every color
-// through the paper design system: land becomes the page (#F2EFE4
+// through the paper design system: land becomes the page (#F1F8EB
 // family), water a muted survey-tinted blue, roads warm hairlines,
 // boundaries fine ink. Data layers (fire red, hotspot crimson) become
 // the only saturated marks on screen — "color belongs to data".
@@ -22,13 +22,15 @@ const PaperBasemap = (function () {
 
     const SOURCE_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 
+    // EcoLens Field (2026-12-28): light green land, soft lagoon water and
+    // leaf-ink labels, so hazard colour is the loudest thing on the map.
     const PINNED = {
-        background: '#F2EFE4',
-        waterFill: '#B7CBCF',
-        waterLine: '#A6C0C6',
-        building: '#E6E1CF',
-        boundary: '#7A7260',
-        halo: 'rgba(242,239,228,0.9)',
+        background: '#D9EFC8',
+        waterFill: '#BCDDE4',
+        waterLine: '#9FCBD6',
+        building: '#D3E2C9',
+        boundary: '#7C9478',
+        halo: 'rgba(255,255,255,0.92)',
     };
 
     let cached = null;
@@ -117,34 +119,34 @@ const PaperBasemap = (function () {
         if (a === 0) return css;
         let [h, s, l] = rgbToHsl(r, g, b);
 
-        // Near-whites (road fills, ice): warm cream, never pure white
-        if (l > 0.93) return hsla(48, 0.35, 0.94, a);
+        // Near-whites (road fills, ice): clean white
+        if (l > 0.93) return hsla(100, 0.30, 0.985, a);
 
         // Neutral grays
         if (s <= 0.12) {
             return l >= 0.6
-                ? hsla(45, 0.10, clamp(l, 0.72, 0.92), a)   // light chrome / minor roads
-                : hsla(40, 0.12, l, a);                     // dark lines & text → warm ink
+                ? hsla(96, 0.20, clamp(l, 0.82, 0.93), a)  // light chrome / minor roads
+                : hsla(135, 0.16, clamp(l * 0.9, 0.16, 0.5), a); // lines & text → leaf ink
         }
 
-        // Blues → the water family (survey-tinted, muted)
+        // Blues → the water family (clear, light)
         if (h >= 180 && h <= 265) {
             return l > 0.55
-                ? hsla(195, Math.min(0.28, s * 0.6), clamp(l, 0.70, 0.84), a)
-                : hsla(202, 0.35, clamp(l, 0.30, 0.45), a); // water labels ≈ survey ink
+                ? hsla(191, Math.min(0.40, s * 0.7), clamp(l, 0.78, 0.86), a)
+                : hsla(195, 0.42, clamp(l, 0.30, 0.42), a); // water labels
         }
 
-        // Greens → sage (landcover, parks)
+        // Greens → soft park green
         if (h >= 60 && h < 180) {
             return l > 0.55
-                ? hsla(96, Math.min(0.20, s * 0.5), clamp(l, 0.74, 0.88), a)
-                : hsla(100, 0.25, clamp(l, 0.28, 0.45), a);
+                ? hsla(105, Math.min(0.38, s * 0.7), clamp(l, 0.78, 0.86), a)
+                : hsla(130, 0.22, clamp(l, 0.28, 0.42), a);
         }
 
-        // Warm hues & magentas (road oranges, rail reds, boundary purples)
+        // Warm hues & magentas (major roads, rail, boundary purples)
         return l > 0.5
-            ? hsla(42, Math.min(0.30, s * 0.4), clamp(l, 0.70, 0.90), a)
-            : hsla(35, Math.min(0.25, s * 0.4), l, a);
+            ? hsla(62, Math.min(0.40, s * 0.5), clamp(l, 0.86, 0.94), a)
+            : hsla(135, Math.min(0.12, s * 0.3), clamp(l, 0.3, 0.5), a);
     }
 
     // Deep-walk any paint/layout value; re-tone every color string found
@@ -174,6 +176,11 @@ const PaperBasemap = (function () {
             paint['background-color'] = PINNED.background;
             delete paint['background-pattern'];
         }
+        // the shaded world picture: enough of it to see mountains and deserts,
+        // little enough that the land stays light green
+        if (layer.type === 'raster' && id === 'natural_earth') {
+            paint['raster-opacity'] = ['interpolate', ['linear'], ['zoom'], 0, 0.34, 6, 0.1];
+        }
         if (layer.type === 'fill' && /water|ocean/.test(id) && !/way/.test(id)) {
             paint['fill-color'] = PINNED.waterFill;
             delete paint['fill-pattern'];
@@ -191,6 +198,15 @@ const PaperBasemap = (function () {
             paint['line-color'] = PINNED.boundary;
         }
         if (layer.type === 'symbol') {
+            // One language on the map. Liberty stacks the local script under
+            // the Latin name ("Egypt" over "مصر"), so Africa, the Middle East
+            // and Asia read as twice as crowded as North America. English
+            // first, then the romanised name, then whatever the map has.
+            const tf = layer.layout && layer.layout['text-field'];
+            if (tf && JSON.stringify(tf).includes('name:nonlatin')) {
+                layer.layout['text-field'] = ['coalesce', ['get', 'name:en'], ['get', 'name_en'],
+                    ['get', 'name:latin'], ['get', 'name']];
+            }
             // One halo for every label: the paper itself
             if (paint['text-halo-color'] !== undefined || layer.layout?.['text-field']) {
                 paint['text-halo-color'] = PINNED.halo;
@@ -203,13 +219,14 @@ const PaperBasemap = (function () {
     // ---------- entry ----------
 
     async function build() {
-        if (cached) return cached;
+        // a copy each time: MapLibre changes the object it is given
+        if (cached) return structuredClone(cached);
         const resp = await fetch(SOURCE_STYLE, { signal: AbortSignal.timeout(12000) });
         if (!resp.ok) throw new Error(`style fetch ${resp.status}`);
         const style = await resp.json();
-        style.name = 'EcoLens Paper';
+        style.name = 'EcoLens Field';
         style.layers = (style.layers || []).map(paperizeLayer);
-        cached = style;
+        cached = structuredClone(style);
         console.log('[PaperBasemap] Built paper style from Liberty',
             `(${style.layers.length} layers re-toned)`);
         return style;

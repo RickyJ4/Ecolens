@@ -40,7 +40,6 @@ dependencies:
   fl_chart: ^1.1.1
   flutter_animate: ^4.5.2
   permission_handler: ^11.0.0
-  google_generative_ai: ^0.4.7
   csv: ^6.0.0
   shared_preferences: ^2.5.4
   firebase_core: ^4.3.0
@@ -133,7 +132,9 @@ flutter:
     - assets/maplibre_map/index.html
     - assets/maplibre_map/js/
     - assets/maplibre_map/css/
+    - assets/maplibre_map/vendor/
     - assets/maplibre_map/data/
+    - assets/maplibre_map/data/faults/
     - assets/carbon_map/
     - assets/carbon_map/index.html
     - assets/3d_simulations/
@@ -149,6 +150,12 @@ flutter:
   # "family" key with the font family name, and a "fonts" key with a
   # list giving the asset and other descriptors for the font. For
   # example:
+  # Served with the app: Flutter otherwise fetches Roboto from Google before it
+  # draws anything, and a page with that request blocked stayed blank.
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/Roboto-Regular.ttf
   # fonts:
   #   - family: Schyler
   #     fonts:

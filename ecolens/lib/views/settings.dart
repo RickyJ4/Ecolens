@@ -150,7 +150,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(width: 12),
             Text(
               "Community Guidelines",
-              style: GoogleFonts.lora(
+              style: GoogleFonts.plusJakartaSans(
                 color: EcoPaper.ink,
                 fontWeight: FontWeight.w600,
                 fontSize: 16,
@@ -309,7 +309,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(width: 12),
             Text(
               "Edit Profile",
-              style: GoogleFonts.lora(
+              style: GoogleFonts.plusJakartaSans(
                 color: EcoPaper.ink,
                 fontWeight: FontWeight.w600,
                 fontSize: 16,
@@ -384,7 +384,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(width: 12),
             Text(
               "Log Out",
-              style: GoogleFonts.lora(
+              style: GoogleFonts.plusJakartaSans(
                 color: EcoPaper.ink,
                 fontWeight: FontWeight.w600,
                 fontSize: 16,

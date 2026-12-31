@@ -17,7 +17,7 @@
     const SOURCES = [
         { key: 'fires',  label: 'fires',       source: 'fires-source',       color: '#C3402B' },
         { key: 'quakes', label: 'quakes',      source: 'earthquakes-source', color: '#8E1B12' },
-        { key: 'floods', label: 'gauges',      source: 'floods-source',      color: '#2B5A73' },
+        { key: 'floods', label: 'alert areas', source: 'floods-source',      color: '#2B6B45' },
         { key: 'aq',     label: 'AQ stations', source: 'airquality-source',  color: '#3E7A4C' },
         { key: 'volc',   label: 'volcanoes',   source: 'volcanoes-source',   color: '#B07D2B' },
     ];
@@ -142,14 +142,14 @@
         transcript.insertBefore(q, panel || null);
     }
 
-    function submit(text) {
+    function submit(text, opts) {
         const q = (text || '').trim();
         if (!q || !window.AskTheMap || !window.AskTheMap.answer) return;
         archiveLiveAnswer();
         addQuestion(q);
         setOpen(true);
         input.value = '';
-        window.AskTheMap.answer(q);
+        window.AskTheMap.answer(q, opts);
     }
 
     // ---------- engine status ----------

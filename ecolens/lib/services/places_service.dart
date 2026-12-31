@@ -20,6 +20,12 @@ class EcoPlace {
   final String? country;
   final List<String> facts;
 
+  /// The story's own call to action ("Read the investigation").
+  final String? storyLabel;
+
+  /// Optional cover image (path relative to the site root).
+  final String? image;
+
   const EcoPlace({
     required this.id,
     required this.name,
@@ -31,6 +37,8 @@ class EcoPlace {
     this.storyUrl,
     this.country,
     this.facts = const [],
+    this.storyLabel,
+    this.image,
   });
 
   factory EcoPlace.fromJson(Map<String, dynamic> json) {
@@ -45,6 +53,8 @@ class EcoPlace {
       storyUrl: json['storyUrl'] as String?,
       country: json['country'] as String?,
       facts: (json['facts'] as List?)?.cast<String>() ?? const [],
+      storyLabel: json['storyLabel'] as String?,
+      image: json['image'] as String?,
     );
   }
 }

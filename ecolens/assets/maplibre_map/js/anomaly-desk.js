@@ -168,6 +168,12 @@ const AnomalyDesk = (function () {
     }
 
     function regionLabel(lat, lon) {
+        // The GeoNames gazetteer covers the whole world; the list above is
+        // only the fallback while it loads (or if it fails to).
+        if (window.Gazetteer && window.Gazetteer.isReady()) {
+            const g = window.Gazetteer.label(lat, lon);
+            if (g) return g;
+        }
         let best = null, bestKm = Infinity;
         for (const [rlat, rlon, name] of REGIONS) {
             const km = haversineKm(lat, lon, rlat, rlon);
@@ -189,12 +195,13 @@ const AnomalyDesk = (function () {
 
     // ---------- Core computation ----------
 
-    async function getDepartures() {
+    async function getDepartures(download) {
         if (!window.SpatialStats || !window.HistoryArchive || !window.ecoMap) {
             return { status: 'unavailable', departures: [] };
         }
-        const baseline = await window.HistoryArchive.getBaseline('fires', BASELINE_DAYS, CELL_KM);
+        const baseline = await window.HistoryArchive.getBaseline('fires', BASELINE_DAYS, CELL_KM, !download);
         if (baseline.length < MIN_BASELINE_DAYS) {
+            if (!download) return { status: 'ask', departures: [] };
             return {
                 status: 'building',
                 baselineDays: baseline.length,
@@ -275,14 +282,24 @@ const AnomalyDesk = (function () {
             section = document.createElement('div');
             section.id = 'anomaly-section';
             section.style.cssText = 'margin:0 12px 10px;padding:10px;border:1px solid ' +
-                'var(--rule,#D9D2BF);border-left:2px solid var(--fire-deep,#8E1B12);' +
-                'border-radius:2px;background:var(--paper-raised,#FBF9F1);' +
-                'font-size:11px;color:var(--ink-soft,#5B564A);line-height:1.5;';
+                'var(--rule,#CFE0C6);border-left:2px solid var(--fire-deep,#8E1B12);' +
+                'border-radius:2px;background:var(--paper-raised,#F8FCF5);' +
+                'font-size:11px;color:var(--ink-soft,#4F6454);line-height:1.5;';
             host.parentElement.insertBefore(section, host.nextSibling);
         }
         const title = '<div style="font-size:8.5px;font-weight:800;letter-spacing:1.3px;' +
             'text-transform:uppercase;color:var(--fire-deep,#8E1B12);margin-bottom:5px;">30-day baseline check</div>';
 
+        if (report.status === 'ask' || report.status === 'working') {
+            section.innerHTML = title + (report.status === 'working'
+                ? 'Reading the last ' + BASELINE_DAYS + ' days of fires. This can take a minute.'
+                : 'Compare today’s fires with the last ' + BASELINE_DAYS + ' days, to see where there are more than usual. ' +
+                  'It downloads about 60 MB, so it runs only when you ask.' +
+                  '<br><button type="button" id="anomaly-run" style="margin-top:6px;">Compare now</button>');
+            const run = section.querySelector('#anomaly-run');
+            if (run) run.addEventListener('click', () => { renderSection({ status: 'working', departures: [] }); refresh(true); });
+            return;
+        }
         if (report.status === 'building') {
             section.innerHTML = title +
                 'Baseline is still accruing: ' + report.baselineDays + '/' + report.needed +
@@ -318,7 +335,9 @@ const AnomalyDesk = (function () {
                 d.center.lat.toFixed(2) + ',' + d.center.lon.toFixed(2) + '">' +
                 '<b style="color:var(--fire-deep,#8E1B12);font-family:var(--serif,Georgia,serif);">' +
                 tier + '</b> <span class="anomaly-place">' + esc(d.label) + '</span><br>' +
-                rateTxt + (ratio >= 3 ? ' — ' + ratio.toLocaleString() + '× the usual rate' : '') +
+                // A multiple of a near-zero normal is noise (the mean is
+                // floored at 0.1 above), so it is only given for a real normal.
+                rateTxt + (ratio >= 3 && mean >= 1 ? ' — ' + ratio.toLocaleString() + '× the usual rate' : '') +
                 ' <span style="opacity:0.5;">(' + d.z.toFixed(0) + 'σ)</span></div>';
         }).join('') +
             '<div style="margin-top:5px;opacity:0.55;">Click a row to fly there. Method: daily ' +
@@ -369,41 +388,24 @@ const AnomalyDesk = (function () {
             localStorage.setItem(todayKey, '1');
         } catch (e) { return; }
 
+        // A card on the map, not a dimmed modal: the reader keeps the map.
         const lead = report.departures[0];
+        const rate = Math.round(Number(lead.dailyRate) || 0);
+        const mean = Number(lead.mean) || 0;
+        const others = report.departures.length - 1;
         const overlay = document.createElement('div');
         overlay.id = 'frontpage-card';
-        overlay.style.cssText = 'position:fixed;inset:0;z-index:600;display:flex;' +
-            'align-items:center;justify-content:center;background:rgba(35,32,25,0.45);' +
-            'font-family:system-ui,sans-serif;';
+        overlay.setAttribute('role', 'status');
         overlay.innerHTML =
-            '<div style="width:min(460px,calc(100vw - 48px));background:var(--paper,#F2EFE4);' +
-            'border:1px solid var(--ink,#232019);border-radius:3px;padding:22px 24px;' +
-            'color:var(--ink,#232019);box-shadow:5px 5px 0 rgba(35,32,25,0.2);">' +
-            '<div style="font-size:9px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;' +
-            'color:var(--fire-deep,#8E1B12);margin-bottom:8px;">Today’s lead · chosen by statistics</div>' +
-            '<div style="font-family:var(--serif,Georgia,serif);font-size:20px;font-weight:700;' +
-            'line-height:1.25;margin-bottom:10px;text-wrap:balance;">' +
-            'Fire activity ' + esc(lead.label) + ' is running <span style="color:var(--fire-deep,#8E1B12);">' +
-            lead.z.toFixed(1) + 'σ</span> above its ' + report.baselineDays + '-day normal</div>' +
-            '<div style="font-size:12.5px;color:var(--ink-soft,#5B564A);line-height:1.5;margin-bottom:12px;">' +
-            lead.dailyRate + ' detections per day in this area vs a baseline of ' + lead.mean +
-            ' (σ = ' + lead.sigma + '). ' +
-            (report.departures.length > 1
-                ? (report.departures.length - 1) + ' other area(s) are also above threshold — listed in the Event Queue.'
-                : 'No other area is above threshold today.') + '</div>' +
-            '<div style="font-size:10px;color:var(--ink-faint,#8C8574);line-height:1.5;margin-bottom:14px;' +
-            'border-top:1px solid var(--rule,#D9D2BF);padding-top:8px;">' +
-            'Provenance: NASA FIRMS detections vs the EcoLens hazard archive (' +
-            report.baselineDays + ' days, per-100 km-hex mean/σ), computed in your browser at ' +
-            new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) +
-            '. Statistical departure ≠ confirmed emergency — verify with official sources.</div>' +
-            '<div style="display:flex;gap:8px;">' +
-            '<button id="fp-view" style="flex:1;background:var(--ink,#232019);color:var(--paper,#F2EFE4);' +
-            'border:1px solid var(--ink,#232019);border-radius:3px;padding:9px;font-weight:700;' +
-            'font-size:12px;cursor:pointer;">View on map</button>' +
-            '<button id="fp-close" style="background:none;border:1px solid var(--ink-faint,#8C8574);' +
-            'color:var(--ink-soft,#5B564A);border-radius:3px;padding:9px 14px;font-size:12px;cursor:pointer;">Dismiss</button>' +
-            '</div></div>';
+            '<div class="fp-kicker">Fire surge today</div>' +
+            '<div class="fp-title">Fires ' + esc(lead.label) + ' are far above normal</div>' +
+            '<div class="fp-body">' + rate.toLocaleString() + ' fires a day, where ' +
+            (mean < 1 ? 'almost none is' : Math.round(mean).toLocaleString() + ' a day is') + ' normal for the past ' +
+            report.baselineDays + ' days.' + (others > 0 ? ' ' + others + ' other place' + (others === 1 ? ' is' : 's are') +
+            ' surging too, listed under Events.' : '') +
+            ' A jump in satellite detections, not a confirmed emergency: check official sources.</div>' +
+            '<div class="fp-src">Source: NASA FIRMS, compared with the EcoLens archive (' + lead.z.toFixed(0) + 'σ above the normal)</div>' +
+            '<div class="fp-actions"><button id="fp-view">Show on map</button><button id="fp-close">Dismiss</button></div>';
         document.body.appendChild(overlay);
         overlay.querySelector('#fp-close').onclick = () => overlay.remove();
         overlay.querySelector('#fp-view').onclick = () => {
@@ -420,9 +422,9 @@ const AnomalyDesk = (function () {
 
     // ---------- Init ----------
 
-    async function refresh() {
+    async function refresh(download) {
         try {
-            lastReport = await getDepartures();
+            lastReport = await getDepartures(download === true);
             renderSection(lastReport);
             maybeShowFrontPage(lastReport);
         } catch (e) {
@@ -433,11 +435,11 @@ const AnomalyDesk = (function () {
     function init() {
         // Baselines involve archive fetches — wait for quiet time, well after
         // the initial data load.
-        const kick = () => setTimeout(refresh, 15000);
+        const kick = () => setTimeout(() => refresh(), 15000);
         if ('requestIdleCallback' in window) requestIdleCallback(kick);
         else kick();
         // Re-check hourly (cheap once aggregates are cached)
-        setInterval(refresh, 60 * 60 * 1000);
+        setInterval(() => refresh(), 60 * 60 * 1000);
         console.log('[AnomalyDesk] Ready');
     }
 

@@ -85,129 +85,83 @@ const HazardLayers = (() => {
                 // is more reliable and still performant for ~5k features.
             },
             layers: [
-                // ─── LOW-ZOOM: Heatmap surface (density field) ───
-                // Renders from zoom 0-7: a smooth red/orange density surface.
-                // Handles ~40k features cleanly without visual clutter.
-                {
-                    id: 'fires-heatmap',
-                    type: 'heatmap',
-                    maxzoom: 8,
-                    paint: {
-                        // Weight each pixel by FRP — strong fires pull the surface harder
-                        'heatmap-weight': [
-                            'interpolate', ['linear'],
-                            ['coalesce', ['get', 'frp'], 1],
-                            0, 0.2,
-                            50, 0.5,
-                            150, 0.8,
-                            300, 1,
-                        ],
-                        // Restrained at global zoom — the significance layer
-                        // carries the "meaning" story there; raw density
-                        // strengthens as you approach (meaning → data policy).
-                        // Kept LOW below z4: at world zoom, agricultural-burning
-                        // belts (Central Africa in July) were rendering as one
-                        // solid crimson slab with zero interior structure.
-                        'heatmap-intensity': [
-                            'interpolate', ['linear'], ['zoom'],
-                            0, 0.18,
-                            3, 0.35,
-                            5, 0.9,
-                            7, 2.0,
-                        ],
-                        // YlOrRd character, capped at the theme's fire tokens.
-                        // The bottom stop starts at 0.28 density so isolated
-                        // single detections don't speckle the whole planet
-                        // with straw-yellow halos at world zoom.
-                        'heatmap-color': [
-                            'interpolate', ['linear'], ['heatmap-density'],
-                            0,    'rgba(0, 0, 0, 0)',
-                            0.28, 'rgba(255, 237, 160, 0.45)',
-                            0.50, 'rgba(254, 178, 76, 0.60)',
-                            0.70, 'rgba(253, 141, 60, 0.70)',
-                            0.88, 'rgba(217, 95, 60, 0.78)',
-                            1.00, 'rgba(179, 54, 43, 0.85)',
-                        ],
-                        // Radius scales with zoom so hotspot clusters stay visible
-                        'heatmap-radius': [
-                            'interpolate', ['linear'], ['zoom'],
-                            0, 2.5,
-                            3, 6,
-                            7, 20,
-                        ],
-                        // Quieter at global zoom, full by regional, out at points
-                        'heatmap-opacity': [
-                            'interpolate', ['linear'], ['zoom'],
-                            0, 0.45,
-                            4, 0.7,
-                            6, 0.9,
-                            8, 0,
-                        ],
-                    },
-                },
-
-                // ─── MID/HIGH-ZOOM: Individual fire points ───
-                // Only visible from zoom 6+. Color by confidence, size by FRP.
+                // ─── Fire hot spots: one crisp dot per detection, at every zoom ───
+                // (2026-10-13) The low-zoom heatmap spread each detection ~20 px,
+                // so the savanna burning belts of Africa, northern Australia and
+                // the Amazon became solid red blobs over ground with no fire in
+                // it. Dots stay true to where the satellite saw heat: dense
+                // burning still reads as dense, and the gaps stay gaps.
                 {
                     id: 'fires-points',
                     type: 'circle',
-                    minzoom: 6,
                     paint: {
-                        'circle-color': [
-                            'match',
-                            ['get', 'confidence'],
-                            'low', '#FCD34D',
-                            'nominal', '#F97316',
-                            'high', '#DC2626',
-                            '#F97316',
-                        ],
+                        // colour by age, as fire agencies map hot spots: red in the last 6 h,
+                        // orange today, brown 1 to 2 days old
+                        'circle-color': ['case', ['!', ['has', 'age_h']], '#F76707',
+                            ['<', ['get', 'age_h'], 6], '#E03131',
+                            ['<', ['get', 'age_h'], 24], '#F76707',
+                            '#9C5B2E'],
+                        // Size by fire radiative power; tiny at world zoom so
+                        // 40k detections stay legible as a pattern.
                         'circle-radius': [
                             'interpolate', ['linear'], ['zoom'],
-                            6, ['interpolate', ['linear'], ['coalesce', ['get', 'frp'], 0], 0, 2, 300, 5],
+                            1, ['interpolate', ['linear'], ['coalesce', ['get', 'frp'], 0], 0, 0.8, 300, 2.2],
+                            4, ['interpolate', ['linear'], ['coalesce', ['get', 'frp'], 0], 0, 1.2, 300, 3.2],
+                            7, ['interpolate', ['linear'], ['coalesce', ['get', 'frp'], 0], 0, 2.4, 300, 6],
                             10, ['interpolate', ['linear'], ['coalesce', ['get', 'frp'], 0], 0, 4, 300, 12],
                             14, ['interpolate', ['linear'], ['coalesce', ['get', 'frp'], 0], 0, 8, 300, 24],
                         ],
-                        // Dots stay whisper-quiet until the heatmap has fully
-                        // handed over (~z8) — mid-zoom was drowning the map
-                        // in solid orange at continental fire densities.
                         'circle-opacity': [
                             'interpolate', ['linear'], ['zoom'],
-                            6, 0.12,
-                            7, 0.45,
-                            8, 0.9,
+                            1, 0.62,
+                            5, 0.78,
+                            8, 0.92,
                         ],
+                        'circle-blur': ['interpolate', ['linear'], ['zoom'], 1, 0.25, 6, 0.1, 9, 0],
                         'circle-stroke-color': '#FFFFFF',
                         'circle-stroke-width': [
                             'interpolate', ['linear'], ['zoom'],
-                            6, 0,
+                            7, 0,
                             9, 0.8,
                         ],
-                        'circle-stroke-opacity': 0.7,
+                        'circle-stroke-opacity': 0.75,
                     },
                 },
 
                 // Kept as empty-filter stubs so existing moveLayer/popup code doesn't error.
-                { id: 'fires-clusters',      type: 'circle', filter: ['==', 'never', 'true'], paint: { 'circle-opacity': 0 } },
-                { id: 'fires-cluster-count', type: 'circle', filter: ['==', 'never', 'true'], paint: { 'circle-opacity': 0 } },
-                { id: 'fires-glow',          type: 'circle', filter: ['==', 'never', 'true'], paint: { 'circle-opacity': 0 } },
+                // Expression syntax, not legacy ['==', 'never', 'true']: the time
+                // filter wraps these as ['all', stub, expression], and mixing the
+                // legacy form into an expression failed validation on every load.
+                { id: 'fires-clusters',      type: 'circle', filter: ['==', ['get', '__never__'], 'true'], paint: { 'circle-opacity': 0 } },
+                { id: 'fires-cluster-count', type: 'circle', filter: ['==', ['get', '__never__'], 'true'], paint: { 'circle-opacity': 0 } },
+                { id: 'fires-glow',          type: 'circle', filter: ['==', ['get', '__never__'], 'true'], paint: { 'circle-opacity': 0 } },
             ],
             popup: (props) => {
+                // Plain language first, the instrument readings underneath.
+                // (The old card printed an "Impact radius: N km watch zone"
+                // and an "Operational priority" that no agency published —
+                // both came from FRP thresholds in this file.)
                 const read = fireOperationalRead(props);
-                const detected = [props.acq_date, props.acq_time].filter(Boolean).join(' ');
-                const name = props.fire_name ? escapeHtml(props.fire_name) : 'Unnamed detection';
+                const t = String(props.acq_time || '').padStart(4, '0');
+                const detected = props.acq_date
+                    ? `${props.acq_date}${props.acq_time ? ' at ' + t.slice(0, 2) + ':' + t.slice(2) + ' UTC' : ''}`
+                    : '';
+                const sat = String(props.satellite || '');
+                // VIIRS fire pixels are 375 m across, MODIS 1 km (NASA FIRMS)
+                const pixel = /modis|terra|aqua/i.test(sat) ? 'about 1 km' : 'about 375 m';
+                const name = props.fire_name ? `<b>${escapeHtml(props.fire_name)}.</b> ` : '';
                 return `
-                    <div class="popup-title">Wildfire Detection - ${read.severity}</div>
+                    <div class="popup-kicker" style="--k:#E8590C">Fire seen from space</div>
+                    <div class="popup-title">A satellite saw heat from a fire here</div>
                     <div class="popup-note">
-                        ${name}. NASA FIRMS detected an active thermal anomaly here; treat this as a verification queue item, not a final incident boundary.
+                        ${name}Each dot is one hot spot ${pixel} wide, not the outline of the whole fire.
                     </div>
-                    <div class="popup-row"><span class="popup-key">Operational priority</span><span class="popup-value">${read.frp >= 120 ? 'Verify now' : 'Monitor'}</span></div>
-                    <div class="popup-row"><span class="popup-key">Impact radius</span><span class="popup-value">${read.radiusKm} km watch zone</span></div>
-                    <div class="popup-row"><span class="popup-key">Weather concern</span><span class="popup-value">${read.driver}</span></div>
-                    <div class="popup-row"><span class="popup-key">Fire power</span><span class="popup-value">${read.frp.toFixed(1)} MW FRP</span></div>
-                    <div class="popup-row"><span class="popup-key">Brightness</span><span class="popup-value">${Math.round(read.brightness || 0)}K</span></div>
-                    <div class="popup-row"><span class="popup-key">Confidence</span><span class="popup-value">${confidenceLabel(props.confidence)}</span></div>
-                    <div class="popup-row"><span class="popup-key">Satellite</span><span class="popup-value">${escapeHtml(props.satellite || 'Unknown')}</span></div>
-                    <div class="popup-row"><span class="popup-key">Detected</span><span class="popup-value">${escapeHtml(detected || 'Unknown')}</span></div>
+                    <div class="popup-row"><span class="popup-key">Heat given off</span><span class="popup-value">${read.frp.toFixed(1)} MW</span></div>
+                    <div class="popup-row"><span class="popup-key">How sure</span><span class="popup-value">${confidenceLabel(props.confidence)}</span></div>
+                    <div class="popup-row"><span class="popup-key">Seen</span><span class="popup-value">${escapeHtml(detected || 'Not given')}</span></div>
+                    <div class="popup-row"><span class="popup-key">Satellite</span><span class="popup-value">${escapeHtml(sat || 'Not given')}</span></div>
+                    ${correlationContext(props.latitude, props.longitude)}
+                    <div class="popup-source">Source: NASA FIRMS (fire radiative power in megawatts)</div>
                 `;
             }
         },
@@ -240,10 +194,13 @@ const HazardLayers = (() => {
                         // were giant opaque slabs burying the town they were
                         // about — so the fill hands over to the raw detections
                         // as you approach, leaving only the outline.
+                        // A soft wash under the dots: neighbouring cells blend
+                        // into one patch instead of a honeycomb (no outline
+                        // until the reader zooms in to see single cells).
                         'fill-opacity': [
                             'interpolate', ['linear'], ['zoom'],
                             5, ['match', ['get', 'p_bucket'],
-                                'hot99', 0.5, 'hot95', 0.38, 'cold95', 0.32, 0.08],
+                                'hot99', 0.26, 'hot95', 0.18, 'cold95', 0.18, 0],
                             7.5, ['match', ['get', 'p_bucket'],
                                 'hot99', 0.22, 'hot95', 0.16, 'cold95', 0.12, 0.03],
                             9, 0,
@@ -262,8 +219,8 @@ const HazardLayers = (() => {
                             'cold95', '#67A9CF',
                             '#999999'
                         ],
-                        'line-width': 1,
-                        'line-opacity': 0.8,
+                        'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0, 6.5, 0.6, 9, 1],
+                        'line-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0, 6.5, 0.6],
                     },
                 },
             ],
@@ -291,7 +248,7 @@ const HazardLayers = (() => {
                     <div class="popup-title">${headline}</div>
                     <div class="popup-note">${meaning}</div>
                     <div class="popup-row"><span class="popup-key">Fires detected</span><span class="popup-value">${count.toLocaleString()}</span></div>
-                    <div class="popup-row"><span class="popup-key">Heat output</span><span class="popup-value">${mw.toLocaleString()} MW — roughly ${Math.max(1, Math.round(mw / 750))}× a power station</span></div>
+                    <div class="popup-row"><span class="popup-key">Heat output</span><span class="popup-value">${mw.toLocaleString()} MW, added up across the fires</span></div>
                     <div class="popup-row"><span class="popup-key">How sure</span><span class="popup-value">${isFinite(z) ? (z >= 2.58 ? 'Very (z=' + z.toFixed(1) + ')' : z >= 1.96 ? 'Confident (z=' + z.toFixed(1) + ')' : 'Not significant') : '--'}</span></div>
                     <div class="popup-row popup-fineprint"><span class="popup-key">Method</span><span class="popup-value">Getis-Ord Gi* on 25 km hexes, computed in your browser from live NASA FIRMS data</span></div>
                 `;
@@ -338,6 +295,67 @@ const HazardLayers = (() => {
         // ----------------------------------------------------------
         //  FLOOD ZONES
         // ----------------------------------------------------------
+        // ----------------------------------------------------------
+        //  WILDFIRE PERIMETERS — the fire's mapped edge
+        // ----------------------------------------------------------
+        //  A FIRMS dot is one hot satellite pixel. This is where the fire
+        //  actually reached, as surveyed. Drawn under the detections so both
+        //  can be read at once: dots inside a perimeter are that fire, dots
+        //  outside one are a fire nobody has mapped yet.
+        fireperimeters: {
+            sourceId: 'fireperimeters-source',
+            source: {
+                type: 'geojson',
+                data: { type: 'FeatureCollection', features: [] }
+            },
+            layers: [
+                {
+                    id: 'fireperimeters-fill',
+                    type: 'fill',
+                    paint: {
+                        'fill-color': '#8E1B12',
+                        'fill-opacity': 0.22,
+                    }
+                },
+                {
+                    id: 'fireperimeters-outline',
+                    type: 'line',
+                    paint: {
+                        'line-color': '#8E1B12',
+                        'line-width': [
+                            'interpolate', ['linear'], ['zoom'], 4, 0.8, 8, 1.6, 12, 2.4,
+                        ],
+                        'line-opacity': 0.9,
+                    }
+                },
+                {
+                    id: 'fireperimeters-labels',
+                    type: 'symbol',
+                    minzoom: 7,
+                    layout: {
+                        'text-field': ['get', 'incident_name'],
+                        'text-font': ['Noto Sans Bold'],
+                        'text-size': 11,
+                        'text-allow-overlap': false,
+                    },
+                    paint: {
+                        'text-color': '#F1F8EB',
+                        'text-halo-color': 'rgba(35,32,25,0.85)',
+                        'text-halo-width': 1.2,
+                    }
+                }
+            ],
+            popup: (props) => `
+                <div class="popup-title">${props.incident_name || 'Wildfire'}</div>
+                <div class="popup-row"><span class="popup-key">Type</span><span class="popup-value">${props.incident_type || 'Wildfire'}</span></div>
+                ${props.acres ? `<div class="popup-row"><span class="popup-key">Mapped area</span><span class="popup-value">${props.area_km2.toLocaleString()} km² · ${props.acres.toLocaleString()} acres</span></div>` : ''}
+                ${props.discovered ? `<div class="popup-row"><span class="popup-key">Discovered</span><span class="popup-value">${props.discovered}</span></div>` : ''}
+                ${props.perimeter_date ? `<div class="popup-row"><span class="popup-key">Perimeter as of</span><span class="popup-value">${props.perimeter_date}</span></div>` : ''}
+                <div class="popup-row"><span class="popup-key">Source</span><span class="popup-value">${props.data_source || 'NIFC / WFIGS'}</span></div>
+                ${props.area_basis ? `<div class="popup-note">${props.area_basis}</div>` : ''}
+            `,
+        },
+
         floods: {
             sourceId: 'floods-source',
             source: {
@@ -361,7 +379,16 @@ const HazardLayers = (() => {
                             'none', '#00FF00',      // Green
                             '#00FF00'               // Default: green
                         ],
-                        'fill-opacity': 0.4
+                        // A warning area is where it is happening. A watch area
+                        // is a whole region where it might. The watch is barely
+                        // tinted so it reads as an annotation, never as water.
+                        'fill-opacity': [
+                            'match', ['get', 'alert_class'],
+                            'warning', 0.35,
+                            'watch', 0.08,
+                            'advisory', 0.12,
+                            0.25,
+                        ],
                     }
                 },
                 // Flood depth polygon gradient (blue)
@@ -430,12 +457,21 @@ const HazardLayers = (() => {
                 const statusColors = {
                     record: '#8B008B', major: '#CC00CC', moderate: '#FF0000', minor: '#FFA500', action: '#FFFF00', none: '#00FF00'
                 };
+                // `stage` and `flow` only ever existed on the fabricated
+                // sample gauges deleted on 2026-09-24; real NWS alerts carry
+                // none, so this showed "undefined ft" on every live feature.
+                const row = (k, v) => (v
+                    ? `<div class="popup-row"><span class="popup-key">${k}</span><span class="popup-value">${v}</span></div>`
+                    : '');
                 return `
-                    <div class="popup-title">Flood Zone</div>
-                    <div class="popup-row"><span class="popup-key">Gauge</span><span class="popup-value">${props.name}</span></div>
+                    <div class="popup-title">${props.name || 'Flood alert'}</div>
                     <div class="popup-row"><span class="popup-key">Status</span><span class="popup-value" style="color:${statusColors[props.status] || '#fff'};font-weight:700;">${(props.status || '').toUpperCase()}</span></div>
-                    <div class="popup-row"><span class="popup-key">Stage</span><span class="popup-value">${props.stage} ft</span></div>
-                    <div class="popup-row"><span class="popup-key">Flow</span><span class="popup-value">${props.flow ? props.flow.toLocaleString() : '--'} cfs</span></div>
+                    ${row('Area', props.area)}
+                    ${row('Effective', (props.effective || '').split('T')[0])}
+                    ${row('Expires', (props.expires || '').split('T')[0])}
+                    ${row('Issued by', props.sender)}
+                    ${props.headline ? `<div class="popup-note">${props.headline}</div>` : ''}
+                    ${props.area_basis ? `<div class="popup-note">${props.area_basis}</div>` : ''}
                 `;
             }
         },
@@ -493,7 +529,7 @@ const HazardLayers = (() => {
                     minzoom: 5,
                     layout: {
                         'text-field': ['get', 'max_severity'],
-                        'text-font': ['Open Sans Bold'],
+                        'text-font': ['Noto Sans Bold'],
                         'text-size': 11,
                         'text-allow-overlap': false
                     },
@@ -505,14 +541,14 @@ const HazardLayers = (() => {
                 }
             ],
             popup: (props) => {
+                // The county percentages this used to print belonged to a
+                // county drawn in the wrong place; the layer now carries the
+                // published class polygon itself and says when it was valid.
                 return `
-                    <div class="popup-title">Drought - ${props.max_severity}</div>
-                    ${props.county ? `<div class="popup-row"><span class="popup-key">Area</span><span class="popup-value">${props.county}${props.state ? ', ' + props.state : ''}</span></div>` : ''}
-                    <div class="popup-row"><span class="popup-key">D0 (Abnormal)</span><span class="popup-value">${Math.round(props.d0)}%</span></div>
-                    <div class="popup-row"><span class="popup-key">D1 (Moderate)</span><span class="popup-value">${Math.round(props.d1)}%</span></div>
-                    <div class="popup-row"><span class="popup-key">D2 (Severe)</span><span class="popup-value">${Math.round(props.d2)}%</span></div>
-                    <div class="popup-row"><span class="popup-key">D3 (Extreme)</span><span class="popup-value">${Math.round(props.d3)}%</span></div>
-                    <div class="popup-row"><span class="popup-key">D4 (Exceptional)</span><span class="popup-value">${Math.round(props.d4)}%</span></div>
+                    <div class="popup-title">${props.max_severity} — ${props.severity_label || 'Drought'}</div>
+                    ${props.valid_date ? `<div class="popup-row"><span class="popup-key">Valid</span><span class="popup-value">${props.valid_date}</span></div>` : ''}
+                    <div class="popup-row"><span class="popup-key">Source</span><span class="popup-value">${props.data_source || 'U.S. Drought Monitor'}</span></div>
+                    ${props.area_basis ? `<div class="popup-note">${props.area_basis}</div>` : ''}
                 `;
             }
         },
@@ -578,7 +614,7 @@ const HazardLayers = (() => {
                     minzoom: 6,
                     layout: {
                         'text-field': ['get', 'glacier_name'],
-                        'text-font': ['Open Sans Semibold'],
+                        'text-font': ['Noto Sans Bold'],
                         'text-size': 11,
                         'text-offset': [0, -1.5],
                         'text-allow-overlap': false
@@ -712,7 +748,7 @@ const HazardLayers = (() => {
                     minzoom: 5,
                     layout: {
                         'text-field': ['get', 'name'],
-                        'text-font': ['Open Sans Semibold'],
+                        'text-font': ['Noto Sans Bold'],
                         'text-size': 12,
                         'text-allow-overlap': false
                     },
@@ -761,12 +797,14 @@ const HazardLayers = (() => {
                             6, ['interpolate', ['linear'], ['get', 'magnitude'],
                                 2.5, 8, 5, 20, 7, 36],
                         ],
+                        // One hue per hazard: quakes are violet, darker when
+                        // shallow (the damaging ones). Red/orange belong to fire.
                         'circle-color': [
                             'interpolate', ['linear'],
                             ['get', 'depth_km'],
-                            0, '#FF0000',      // Shallow (<70km) — red
-                            70, '#FFA500',      // Intermediate (70-300km) — orange
-                            300, '#800080'      // Deep (>300km) — purple
+                            0, '#5F3DC4',
+                            70, '#845EF7',
+                            300, '#B197FC'
                         ],
                         'circle-opacity': 0.25,
                         'circle-blur': 1
@@ -777,24 +815,28 @@ const HazardLayers = (() => {
                     id: 'earthquakes-circle',
                     type: 'circle',
                     paint: {
+                        // energy grows ~32x per magnitude step: exponential size, big quakes on top
                         'circle-radius': [
                             'interpolate', ['linear'], ['zoom'],
-                            2, ['interpolate', ['linear'], ['get', 'magnitude'],
-                                2.5, 1.5, 5, 4, 7, 8],
-                            6, ['interpolate', ['linear'], ['get', 'magnitude'],
-                                2.5, 4, 5, 12, 7, 25],
+                            2, ['interpolate', ['exponential', 1.8], ['get', 'magnitude'],
+                                2.5, 1.2, 5, 3.5, 6, 6, 7, 10, 8, 17],
+                            6, ['interpolate', ['exponential', 1.8], ['get', 'magnitude'],
+                                2.5, 3, 5, 9, 6, 14, 7, 23, 8, 36],
                         ],
                         'circle-color': [
                             'interpolate', ['linear'],
                             ['get', 'depth_km'],
-                            0, '#FF0000',
-                            70, '#FFA500',
-                            300, '#800080'
+                            0, '#5F3DC4',
+                            70, '#845EF7',
+                            300, '#B197FC'
                         ],
-                        'circle-opacity': 0.85,
-                        'circle-stroke-width': 1,
-                        'circle-stroke-color': 'rgba(255,255,255,0.6)'
-                    }
+                        // newer is stronger: today, this week, older
+                        'circle-opacity': ['step', ['coalesce', ['get', 'age_h'], 0], 0.92, 24, 0.72, 168, 0.42],
+                        // the USGS PAGER loss alert as a ring; white otherwise
+                        'circle-stroke-width': ['match', ['coalesce', ['get', 'alert'], ''], 'green', 2.5, 'yellow', 3, 'orange', 3.5, 'red', 4, 1.2],
+                        'circle-stroke-color': ['match', ['coalesce', ['get', 'alert'], ''], 'green', '#2F9E44', 'yellow', '#F2B705', 'orange', '#E8590C', 'red', '#C92A2A', '#FFFFFF']
+                    },
+                    layout: { 'circle-sort-key': ['get', 'magnitude'] }
                 },
                 // Earthquake magnitude labels
                 {
@@ -803,24 +845,39 @@ const HazardLayers = (() => {
                     minzoom: 3,
                     layout: {
                         'text-field': ['concat', 'M', ['to-string', ['get', 'magnitude']]],
-                        'text-font': ['Open Sans Bold'],
-                        'text-size': 10,
+                        // Open Sans isn't in the basemap's glyph set; labels
+                        // silently failed to draw. Noto Sans Bold is.
+                        'text-font': ['Noto Sans Bold'],
+                        'text-size': 11,
+                        'text-offset': [0, 1.3],
+                        'text-anchor': 'top',
                         'text-allow-overlap': false
                     },
                     paint: {
-                        'text-color': '#ffffff',
-                        'text-halo-color': 'rgba(0,0,0,0.8)',
-                        'text-halo-width': 1
+                        'text-color': '#4C2FA8',
+                        'text-halo-color': 'rgba(255,255,255,0.95)',
+                        'text-halo-width': 1.6
                     }
                 }
             ],
             popup: (props) => {
-                const depthClass = props.depth_km < 70 ? 'Shallow' : props.depth_km < 300 ? 'Intermediate' : 'Deep';
+                const m = Number(props.magnitude) || 0;
+                const depthClass = props.depth_km < 70 ? 'shallow' : props.depth_km < 300 ? 'intermediate' : 'deep';
+                // Michigan Tech UPSeis magnitude scale
+                const words = m >= 8 ? 'A great earthquake: it can destroy communities near its centre.'
+                    : m >= 7 ? 'A major earthquake: it can cause serious damage.'
+                    : m >= 6.1 ? 'Strong enough to cause a lot of damage in crowded areas.'
+                    : m >= 5.5 ? 'Enough to cause slight damage to buildings.'
+                    : m >= 2.5 ? 'Often felt, usually with only minor damage.'
+                    : 'Usually not felt.';
                 return `
-                    <div class="popup-title">Earthquake — M${props.magnitude}</div>
-                    <div class="popup-row"><span class="popup-key">Location</span><span class="popup-value">${props.place}</span></div>
-                    <div class="popup-row"><span class="popup-key">Depth</span><span class="popup-value">${Math.round(props.depth_km)} km (${depthClass})</span></div>
-                    <div class="popup-row"><span class="popup-key">Time</span><span class="popup-value">${props.time_str}</span></div>
+                    <div class="popup-kicker" style="--k:#6741D9">Earthquake</div>
+                    <div class="popup-title">Magnitude ${escapeHtml(props.magnitude)}</div>
+                    <div class="popup-note">${words} <span class="popup-fineprint">(Michigan Tech magnitude scale)</span></div>
+                    <div class="popup-row"><span class="popup-key">Where</span><span class="popup-value">${escapeHtml(props.place)}</span></div>
+                    <div class="popup-row"><span class="popup-key">How deep</span><span class="popup-value">${Math.round(props.depth_km)} km underground (${depthClass})</span></div>
+                    <div class="popup-row"><span class="popup-key">When</span><span class="popup-value">${escapeHtml(props.time_str)}</span></div>
+                    <div class="popup-source">Source: USGS Earthquake Hazards Program</div>
                 `;
             }
         },
@@ -899,7 +956,7 @@ const HazardLayers = (() => {
                     minzoom: 2,
                     layout: {
                         'text-field': ['to-string', ['coalesce', ['get', 'aqi'], '--']],
-                        'text-font': ['Open Sans Bold'],
+                        'text-font': ['Noto Sans Bold'],
                         'text-size': 10,
                         'text-allow-overlap': false
                     },
@@ -945,11 +1002,10 @@ const HazardLayers = (() => {
                     paint: {
                         'circle-radius': 14,
                         'circle-color': [
-                            'match', ['get', 'alert_level'],
-                            'WARNING', '#FF0000',
-                            'WATCH', '#FFA500',
-                            'ADVISORY', '#FFFF00',
-                            'NORMAL', '#00AA00',
+                            'case', ['==', ['get', 'erupting'], 1], '#C92A2A',
+                            ['==', ['get', 'official'], 'WARNING'], '#C92A2A',
+                            ['==', ['get', 'official'], 'WATCH'], '#E8590C',
+                            ['==', ['get', 'official'], 'ADVISORY'], '#F2B705',
                             '#888888'   // UNASSIGNED / default
                         ],
                         'circle-opacity': 0.25,
@@ -963,11 +1019,10 @@ const HazardLayers = (() => {
                     paint: {
                         'circle-radius': 7,
                         'circle-color': [
-                            'match', ['get', 'alert_level'],
-                            'WARNING', '#FF0000',
-                            'WATCH', '#FFA500',
-                            'ADVISORY', '#FFFF00',
-                            'NORMAL', '#00AA00',
+                            'case', ['==', ['get', 'erupting'], 1], '#C92A2A',
+                            ['==', ['get', 'official'], 'WARNING'], '#C92A2A',
+                            ['==', ['get', 'official'], 'WATCH'], '#E8590C',
+                            ['==', ['get', 'official'], 'ADVISORY'], '#F2B705',
                             '#888888'
                         ],
                         'circle-opacity': 0.9,
@@ -999,7 +1054,7 @@ const HazardLayers = (() => {
                     minzoom: 5,
                     layout: {
                         'text-field': ['get', 'name'],
-                        'text-font': ['Open Sans Semibold'],
+                        'text-font': ['Noto Sans Bold'],
                         'text-size': 11,
                         'text-offset': [0, 1.5],
                         'text-allow-overlap': false
@@ -1104,15 +1159,12 @@ const HazardLayers = (() => {
         // Set up click handlers for popups
         setupPopupHandlers();
 
-        // Start fire pulsing animation
-        startFirePulse();
-
         // Data-presentation policy: volcanoes default to alert-level only.
         // All 1,196 Holocene volcanoes as equal-weight dots is catalogue
         // noise, not news — the full inventory stays available by clearing
         // this filter (applyFilter('volcanoes', null)).
         applyFilter('volcanoes', [
-            'in', ['get', 'alert_level'], ['literal', ['Warning', 'Watch', 'Advisory']],
+            'any', ['==', ['get', 'erupting'], 1], ['in', ['get', 'official'], ['literal', ['WARNING', 'WATCH', 'ADVISORY']]],
         ]);
 
         console.log('[HazardLayers] All layers initialized');
@@ -1177,9 +1229,24 @@ const HazardLayers = (() => {
      * @param {string} hazardType - e.g. 'fires', 'floods'
      * @param {object} geojson - GeoJSON FeatureCollection
      */
+    // Data built only when its layer is first shown (the hidden risk surface
+    // is ~94,000 points that MapLibre would otherwise copy into its worker).
+    const lazy = {};
+    const setLazySource = (hazardType, build) => { lazy[hazardType] = build; };
+
     const updateSource = (hazardType, geojson) => {
         const def = LAYER_DEFS[hazardType];
         if (!def || !map) return;
+        // A feed that did not answer is not a quiet day: keep what is already
+        // drawn and say so, instead of replacing it with an empty layer.
+        const failed = !!(geojson && geojson.metadata && geojson.metadata.failed);
+        document.dispatchEvent(new CustomEvent('ecolens:feed', { detail: { type: hazardType, ok: !failed } }));
+        if (failed) {
+            const n = document.getElementById(`count-${hazardType}`);
+            if (n && !/[1-9]/.test(n.textContent)) n.textContent = '–';
+            return;
+        }
+        delete lazy[hazardType];
 
         const source = map.getSource(def.sourceId);
         if (source && source.setData) {
@@ -1283,6 +1350,16 @@ const HazardLayers = (() => {
         const def = LAYER_DEFS[hazardType];
         if (!def || !map) return;
 
+        if (visible && lazy[hazardType]) {
+            const build = lazy[hazardType];
+            delete lazy[hazardType];
+            try {
+                const d = build();
+                // an async build (a feed fetched on first show) lands when it arrives
+                if (d && typeof d.then === 'function') d.then(v => { if (!lazy[hazardType]) updateSource(hazardType, v); }).catch(e => console.warn('[HazardLayers] ' + hazardType + ' data:', e.message));
+                else updateSource(hazardType, d);
+            } catch (e) { console.warn('[HazardLayers] ' + hazardType + ' data:', e.message); }
+        }
         const visibility = visible ? 'visible' : 'none';
         def.layers.forEach(layerDef => {
             if (map.getLayer(layerDef.id)) {
@@ -1415,7 +1492,12 @@ const HazardLayers = (() => {
     /**
      * Set up click handlers for all hazard layers that have popups defined.
      */
+    // Listeners outlive a basemap switch, so they are bound once: binding again
+    // each time made one click run the popup code many times over.
+    let handlersBound = false;
     const setupPopupHandlers = () => {
+        if (handlersBound) return;
+        handlersBound = true;
         Object.entries(LAYER_DEFS).forEach(([hazardType, def]) => {
             if (!def.popup) return;
 
@@ -1540,37 +1622,6 @@ const HazardLayers = (() => {
     };
 
     // ==========================================================
-    //  FIRE PULSE ANIMATION
-    // ==========================================================
-
-    /**
-     * Animate fire glow layer to create a pulsing effect for active fires.
-     */
-    const startFirePulse = () => {
-        let phase = 0;
-        const animate = () => {
-            phase = (phase + 0.02) % (2 * Math.PI);
-            const pulseOpacity = 0.08 + Math.sin(phase) * 0.08;
-            const pulseRadius = 1 + Math.sin(phase) * 0.15;
-
-            if (map.getLayer('fires-glow')) {
-                map.setPaintProperty('fires-glow', 'circle-opacity', pulseOpacity);
-            }
-
-            fireAnimationId = requestAnimationFrame(animate);
-        };
-        animate();
-    };
-
-    /** Stop fire pulse animation */
-    const stopFirePulse = () => {
-        if (fireAnimationId) {
-            cancelAnimationFrame(fireAnimationId);
-            fireAnimationId = null;
-        }
-    };
-
-    // ==========================================================
     //  CLEANUP
     // ==========================================================
 
@@ -1578,7 +1629,6 @@ const HazardLayers = (() => {
      * Remove all hazard layers and sources from the map.
      */
     const cleanup = () => {
-        stopFirePulse();
 
         Object.entries(LAYER_DEFS).forEach(([_, def]) => {
             def.layers.forEach(layerDef => {
@@ -1609,6 +1659,7 @@ const HazardLayers = (() => {
         init,
         isReady,
         updateSource,
+        setLazySource,
         setLayerVisibility,
         setLayerOpacity,
         applyFilter,

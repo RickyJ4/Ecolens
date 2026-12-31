@@ -1,0 +1,286 @@
+{
+  "title": "Vancouver sea-level scenarios",
+  "generated": "2026-10-13",
+  "generator": "ecolens/tools/scenes/build_sealevel.py + ecolens/tools/scenes/clip_sealevel.py",
+  "datum": "CGVD2013 (Canadian Geodetic Vertical Datum of 2013), metres; 0 m is close to mean sea level (mean water level at Vancouver is 0.18 m CGVD2013)",
+  "levels": [
+    {
+      "scenario": "baseline",
+      "level_m": 2.13,
+      "increment_m": 0.0,
+      "year": null,
+      "label": "Today's highest tide (higher high water, large tide)",
+      "flooded_land_km2": 0.46,
+      "polygons": 291,
+      "simplify_tolerance_m": 1.5,
+      "file": "baseline.geojson",
+      "bytes": 272328,
+      "flooded_land_km2_before_clip": 3.8
+    },
+    {
+      "scenario": "plus050",
+      "level_m": 2.63,
+      "increment_m": 0.5,
+      "year": 2050,
+      "label": "Today's highest tide + 0.5 m (BC's allowance for 2050)",
+      "flooded_land_km2": 1.0,
+      "polygons": 377,
+      "simplify_tolerance_m": 1.5,
+      "file": "plus050.geojson",
+      "bytes": 433842,
+      "flooded_land_km2_before_clip": 7.29
+    },
+    {
+      "scenario": "plus100",
+      "level_m": 3.13,
+      "increment_m": 1.0,
+      "year": 2100,
+      "label": "Today's highest tide + 1 m (BC's allowance for 2100)",
+      "flooded_land_km2": 2.5,
+      "polygons": 438,
+      "simplify_tolerance_m": 2.4,
+      "file": "plus100.geojson",
+      "bytes": 375212,
+      "flooded_land_km2_before_clip": 18.59
+    },
+    {
+      "scenario": "plus200",
+      "level_m": 4.13,
+      "increment_m": 2.0,
+      "year": 2200,
+      "label": "Today's highest tide + 2 m (BC's allowance for 2200)",
+      "flooded_land_km2": 7.67,
+      "polygons": 277,
+      "simplify_tolerance_m": 2.4,
+      "file": "plus200.geojson",
+      "bytes": 565241,
+      "flooded_land_km2_before_clip": 28.07
+    }
+  ],
+  "tide_reference": {
+    "station": "07735 Vancouver (Canadian Hydrographic Service)",
+    "HHWLT_chart_datum_m": 5.01,
+    "chart_datum_to_CGVD2013_offset_m": -2.88,
+    "HHWLT_CGVD2013_m": 2.13,
+    "MHHW_chart_datum_m": 4.47,
+    "MHHW_CGVD2013_m": 1.59,
+    "MWL_chart_datum_m": 3.06,
+    "MWL_CGVD2013_m": 0.18,
+    "HAT_chart_datum_m": 5.08,
+    "HAT_CGVD2013_m": 2.2,
+    "highest_recorded_chart_datum_m": 5.75,
+    "highest_recorded_date": "2022-12-27",
+    "highest_recorded_CGVD2013_m": 2.87,
+    "conversion": "CGVD2013 height = chart-datum height + offset. The offset is the station's published CGVD2013 datum offset; its sign was checked against CHS benchmark M08C9006 at this station, published at 7.015 m CD and 4.134 m CGVD2013 (difference -2.881 m).",
+    "definition_HHWLT": "The average over 19 years of the highest predicted high water level of each year (CHS glossary).",
+    "definition_MHHW": "Mean Higher High Water (Higher High Water Mean Tide) (CHS height type).",
+    "cross_check": {
+      "station": "07795 Point Atkinson",
+      "HHWLT_chart_datum_m": 5.0,
+      "chart_datum_to_CGVD2013_offset_m": -2.9,
+      "HHWLT_CGVD2013_m": 2.1,
+      "metadata_url": "https://api-iwls.dfo-mpo.gc.ca/api/v1/stations/5cebf1de3d0f4a073c4bb94c/metadata"
+    },
+    "sources": [
+      "https://api-iwls.dfo-mpo.gc.ca/api/v1/stations?code=07735",
+      "https://api-iwls.dfo-mpo.gc.ca/api/v1/stations/5cebf1de3d0f4a073c4bb943/metadata",
+      "https://api-iwls.dfo-mpo.gc.ca/api/v1/height-types",
+      "https://api-iwls.dfo-mpo.gc.ca/api/v1/benchmarks?stationId=5cebf1de3d0f4a073c4bb943",
+      "https://www.tides.gc.ca/en/definitions-content-tides-and-currents"
+    ],
+    "retrieved": "2026-10-13",
+    "pinned_fallback_used": false
+  },
+  "allowances": {
+    "values_m": {
+      "2050": 0.5,
+      "2100": 1.0,
+      "2200": 2.0
+    },
+    "relative_to": "Year 2000 sea level",
+    "authority": "BC Ministry of Environment (2011), Climate Change Adaptation Guidelines for Sea Dikes and Coastal Flood Hazard Land Use (prepared by Ausenco Sandwell)",
+    "evidence": [
+      {
+        "url": "https://news.gov.bc.ca/releases/2011FOR0050-000507",
+        "says": "B.C. releases new sea level rise report (6 May 2011): a 0.5-metre rise for developments with design life spans up to the year 2050, and 1.0 metres up to the year 2100."
+      },
+      {
+        "url": "https://www.env.gov.bc.ca/wsd/public_safety/flood/pdfs_word/coastal_flooded_land_guidelines.pdf",
+        "says": "Guidelines for Management of Coastal Flood Hazard Land Use, p.9: an allowance of 1.0 m of SLR for 2100, extended to 2200 with an additional ~1.0 m, for a total allowance of approximately 2.0 m; p.13: 1.0 m minimum over Year 2000 levels (2100), 2.0 m higher than Year 2000 levels (2200)."
+      },
+      {
+        "url": "https://www.env.gov.bc.ca/wsd/public_safety/flood/pdfs_word/draft_policy_rev.pdf",
+        "says": "Policy Discussion Paper, Table 3-2: global SLR of 0.5 m for short to medium term (25-50 year life)."
+      },
+      {
+        "url": "https://www.env.gov.bc.ca/wsd/public_safety/flood/pdfs_word/sea_dike_guidelines.pdf",
+        "says": "Sea Dike Guidelines (companion document)."
+      }
+    ],
+    "note": "The allowances are global sea-level rise; the guidelines say regional adjustments (land uplift or subsidence) are to be made site by site. None are applied here."
+  },
+  "elevation_source": {
+    "dataset": "NRCan HRDEM Mosaic 1 m DTM (lidar bare earth), CGVD2013",
+    "href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-1m/2_3-mosaic-1m-dtm.tif",
+    "stac_item": "https://datacube.services.geo.ca/stac/api/collections/hrdem-mosaic-1m/items/2_3-mosaic-1m",
+    "fill": "NRCan MRDEM-30 DTM where there is no lidar (connectivity only; never counted as flooded land)",
+    "fill_href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dtm.tif",
+    "fill_stac_item": "https://datacube.services.geo.ca/stac/api/collections/mrdem-30/items/mrdem",
+    "licence": "Open Government Licence - Canada"
+  },
+  "land_water_source": {
+    "dataset": "BC Freshwater Atlas (1:20,000): watershed polygons (land), lakes, double-line rivers, man-made waterbodies",
+    "wfs_queries": {
+      "watersheds": "https://openmaps.gov.bc.ca/geo/pub/wfs?service=WFS&version=2.0.0&request=GetFeature&typeName=WHSE_BASEMAPPING.FWA_WATERSHEDS_POLY&outputFormat=application/json&srsName=EPSG:4326&sortBy=OBJECTID&count=2000&startIndex=0&bbox=49.07,-123.34,49.46,-122.88,urn:ogc:def:crs:EPSG::4326",
+      "lakes": "https://openmaps.gov.bc.ca/geo/pub/wfs?service=WFS&version=2.0.0&request=GetFeature&typeName=WHSE_BASEMAPPING.FWA_LAKES_POLY&outputFormat=application/json&srsName=EPSG:4326&sortBy=OBJECTID&count=2000&startIndex=0&bbox=49.07,-123.34,49.46,-122.88,urn:ogc:def:crs:EPSG::4326",
+      "rivers": "https://openmaps.gov.bc.ca/geo/pub/wfs?service=WFS&version=2.0.0&request=GetFeature&typeName=WHSE_BASEMAPPING.FWA_RIVERS_POLY&outputFormat=application/json&srsName=EPSG:4326&sortBy=OBJECTID&count=2000&startIndex=0&bbox=49.07,-123.34,49.46,-122.88,urn:ogc:def:crs:EPSG::4326",
+      "manmade": "https://openmaps.gov.bc.ca/geo/pub/wfs?service=WFS&version=2.0.0&request=GetFeature&typeName=WHSE_BASEMAPPING.FWA_MANMADE_WATERBODIES_POLY&outputFormat=application/json&srsName=EPSG:4326&sortBy=OBJECTID&count=2000&startIndex=0&bbox=49.07,-123.34,49.46,-122.88,urn:ogc:def:crs:EPSG::4326"
+    },
+    "licence": "Open Government Licence - British Columbia",
+    "use": "Flooded 'land' must lie inside an FWA watershed polygon and outside FWA lakes, rivers and man-made waterbodies (the lidar DTM carries interpolated surfaces over water). Lost Lagoon is an FWA lake, so its water surface is never counted as land."
+  },
+  "method": "Each shaded area is land that would be under water if the sea stood still at that level. We took the federal 1 m lidar ground model, kept the highest point of every 2 m by 2 m square so that seawalls and dikes are not smoothed away, and let the sea spread from the Strait of Georgia into every square at or below the level that it can reach side-to-side (never through a diagonal gap). Low ground sealed off behind a dike, seawall or road embankment stays dry. Ground the sea already covers at an ordinary daily high tide (mean higher high water, 1.59 m) is treated as sea, not land, and so are the sea, lakes and rivers mapped in the BC Freshwater Atlas. 'Today's highest tide' is the Canadian Hydrographic Service's higher high water, large tide for Vancouver (5.01 m above chart datum = 2.13 m CGVD2013); the other levels add British Columbia's planning allowances of 0.5 m (2050), 1 m (2100) and 2 m (2200). This is a 'bathtub' picture of still water. It does NOT model waves, storm surge or wind set-up, which can add a metre or more for a few hours; erosion or dike failure; rain, rivers, storm drains, culverts or pumps; land rising or sinking; or dikes and seawalls that will be raised in future. The lidar dates from 2013-2018 and does not show newer construction. South of the Fraser River's North Arm (Richmond, Sea Island, Southlands) creeks and drainage canals pass through the dikes via tide gates and pumps; lidar shows them as open channels, so a still-water fill wrongly floods land the dikes protect. The layer stops at 49.225°N.",
+  "processing": {
+    "dem": "HRDEM 1 m DTM read at full resolution, aggregated to 2 m by 2x2 maximum (EPSG:3979)",
+    "connectivity": "4-connected flood fill from open-sea seed cells on the domain's west and south edges (Strait of Georgia)",
+    "sea_reference": "cells wet at MHHW (1.59 m CGVD2013) are excluded; cells without lidar, outside BC Freshwater Atlas land, or inside FWA lakes/rivers/man-made waterbodies are excluded",
+    "analysis_domain_wgs84": [
+      -123.31,
+      49.09,
+      -122.9,
+      49.44
+    ],
+    "output_clip_wgs84": [
+      -123.29,
+      49.225,
+      -122.98,
+      49.43
+    ],
+    "min_polygon_area_m2": 200.0,
+    "min_hole_area_m2": 200.0,
+    "simplify_tolerance_m": "1.5 m (Douglas-Peucker, topology-preserving, EPSG:3979) unless noted per level",
+    "coordinate_precision": "6 decimals",
+    "area_crs": "EPSG:3005 (BC Albers equal-area), polygons before simplification",
+    "clip_reason": "South of the Fraser River's North Arm (Richmond, Sea Island, Southlands) creeks and drainage canals pass through the dikes via tide gates and pumps; lidar shows them as open channels, so a still-water fill wrongly floods land the dikes protect. The layer stops at 49.225°N.",
+    "area_note": "Areas after the clip are measured on the simplified polygons (EPSG:3005)."
+  },
+  "sanity_check_places": [
+    {
+      "place": "False Creek Flats (east of Main St)",
+      "lon": -123.0915,
+      "lat": 49.2685,
+      "radius_m": 250,
+      "land_cells_2m": 49077,
+      "ground_elev_m_p10": 2.91,
+      "ground_elev_m_median": 3.87,
+      "wet_pct_baseline": 0.0,
+      "wet_pct_plus050": 0.0,
+      "wet_pct_plus100": 0.0,
+      "wet_pct_plus200": 0.0
+    },
+    {
+      "place": "Olympic Village (SE False Creek)",
+      "lon": -123.1085,
+      "lat": 49.27,
+      "radius_m": 150,
+      "land_cells_2m": 17672,
+      "ground_elev_m_p10": 3.16,
+      "ground_elev_m_median": 4.19,
+      "wet_pct_baseline": 0.0,
+      "wet_pct_plus050": 0.0,
+      "wet_pct_plus100": 0.0,
+      "wet_pct_plus200": 46.2
+    },
+    {
+      "place": "Spanish Banks (beach park)",
+      "lon": -123.215,
+      "lat": 49.277,
+      "radius_m": 200,
+      "land_cells_2m": 12986,
+      "ground_elev_m_p10": 2.62,
+      "ground_elev_m_median": 3.72,
+      "wet_pct_baseline": 1.3,
+      "wet_pct_plus050": 10.0,
+      "wet_pct_plus100": 28.2,
+      "wet_pct_plus200": 64.9
+    },
+    {
+      "place": "Kitsilano Point",
+      "lon": -123.144,
+      "lat": 49.2765,
+      "radius_m": 200,
+      "land_cells_2m": 31407,
+      "ground_elev_m_p10": 4.02,
+      "ground_elev_m_median": 7.62,
+      "wet_pct_baseline": 0.0,
+      "wet_pct_plus050": 0.0,
+      "wet_pct_plus100": 0.2,
+      "wet_pct_plus200": 7.1
+    },
+    {
+      "place": "Lost Lagoon (Stanley Park)",
+      "lon": -123.1415,
+      "lat": 49.2955,
+      "radius_m": 150,
+      "land_cells_2m": 373,
+      "ground_elev_m_p10": 0.36,
+      "ground_elev_m_median": 1.32,
+      "wet_pct_baseline": 0.0,
+      "wet_pct_plus050": 0.0,
+      "wet_pct_plus100": 0.0,
+      "wet_pct_plus200": 96.5
+    },
+    {
+      "place": "Lower Lonsdale",
+      "lon": -123.082,
+      "lat": 49.311,
+      "radius_m": 150,
+      "land_cells_2m": 16842,
+      "ground_elev_m_p10": 3.31,
+      "ground_elev_m_median": 8.33,
+      "wet_pct_baseline": 0.3,
+      "wet_pct_plus050": 0.4,
+      "wet_pct_plus100": 1.4,
+      "wet_pct_plus200": 27.4
+    },
+    {
+      "place": "Mosquito Creek mouth",
+      "lon": -123.095,
+      "lat": 49.3125,
+      "radius_m": 120,
+      "land_cells_2m": 1121,
+      "ground_elev_m_p10": 2.45,
+      "ground_elev_m_median": 2.88,
+      "wet_pct_baseline": 3.3,
+      "wet_pct_plus050": 7.2,
+      "wet_pct_plus100": 80.5,
+      "wet_pct_plus200": 100.0
+    },
+    {
+      "place": "Ambleside (park and waterfront)",
+      "lon": -123.156,
+      "lat": 49.326,
+      "radius_m": 200,
+      "land_cells_2m": 8197,
+      "ground_elev_m_p10": 2.51,
+      "ground_elev_m_median": 3.25,
+      "wet_pct_baseline": 2.4,
+      "wet_pct_plus050": 8.9,
+      "wet_pct_plus100": 35.8,
+      "wet_pct_plus200": 97.3
+    },
+    {
+      "place": "Maplewood Flats",
+      "lon": -122.999,
+      "lat": 49.3045,
+      "radius_m": 200,
+      "land_cells_2m": 3205,
+      "ground_elev_m_p10": 2.45,
+      "ground_elev_m_median": 3.67,
+      "wet_pct_baseline": 4.3,
+      "wet_pct_plus050": 12.9,
+      "wet_pct_plus100": 21.7,
+      "wet_pct_plus200": 88.1
+    }
+  ]
+}

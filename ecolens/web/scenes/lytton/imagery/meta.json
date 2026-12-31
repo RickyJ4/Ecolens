@@ -1,0 +1,256 @@
+{
+  "title": "Lytton, BC - Sentinel-2 before/after the 30 June 2021 fire",
+  "attribution": "Contains modified Copernicus Sentinel data 2021",
+  "attribution_note": "Sentinel-2 L2A via Element 84 Earth Search (AWS Open Data, sentinel-cogs).",
+  "licence": {
+    "name": "Copernicus Sentinel data terms",
+    "url": "https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice"
+  },
+  "bounds": [
+    -121.66,
+    50.19,
+    -121.5,
+    50.28
+  ],
+  "bounds_note": "west, south, east, north (EPSG:4326). Tiles are every XYZ tile intersecting these bounds; edge tiles carry imagery beyond them.",
+  "minzoom": 10,
+  "maxzoom": 14,
+  "tileSize": 256,
+  "scheme": "xyz",
+  "format": "jpg",
+  "tile_extent_by_zoom": {
+    "10": {
+      "tiles": 2,
+      "lonlat_extent": [
+        -121.992188,
+        50.064192,
+        -121.289062,
+        50.289339
+      ]
+    },
+    "11": {
+      "tiles": 2,
+      "lonlat_extent": [
+        -121.816406,
+        50.176898,
+        -121.464844,
+        50.289339
+      ]
+    },
+    "12": {
+      "tiles": 6,
+      "lonlat_extent": [
+        -121.728516,
+        50.176898,
+        -121.464844,
+        50.289339
+      ]
+    },
+    "13": {
+      "tiles": 20,
+      "lonlat_extent": [
+        -121.68457,
+        50.176898,
+        -121.464844,
+        50.289339
+      ]
+    },
+    "14": {
+      "tiles": 64,
+      "lonlat_extent": [
+        -121.662598,
+        50.176898,
+        -121.486816,
+        50.289339
+      ]
+    }
+  },
+  "processing": {
+    "source_asset": "visual (TCI): 8-bit true colour B04/B03/B02 as delivered in the L2A product.",
+    "nodata_mask": "TCI declares nodata=0, but deep canyon shadow is also delivered as 0,0,0. A pixel is treated as no-data only if it is 0 in all three bands AND within 20 m of SCL class 0 (NO_DATA, read from the item's scl asset with nearest sampling, used only as a mask). Black shadow pixels elsewhere are kept as data.",
+    "colour": "None. No gamma, contrast or colour adjustment; pixel values are the delivered TCI values.",
+    "reprojection": "EPSG:32610 -> EPSG:3857 with rasterio/GDAL reproject from full-resolution 10 m pixels; z14 bilinear (upsample), z10-z13 average (downsample). No nearest-neighbour.",
+    "mosaic": "Primary item first, composited by warped alpha; the same-datatake fill item only contributes where the primary has no pixels (outside the bbox).",
+    "encoding": "JPEG quality 82, 256 px, optimize=True (Pillow).",
+    "generated_by": "ecolens/tools/scenes/build_lytton.py",
+    "generated_utc": "2026-10-13T19:16:54Z"
+  },
+  "before": {
+    "stac_item_id": "S2B_10UEA_20210626_1_L2A",
+    "stac_item_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_10UEA_20210626_1_L2A",
+    "visual_asset_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/10/U/EA/2021/6/S2B_10UEA_20210626_1_L2A/TCI.tif",
+    "acquisition_datetime_utc": "2021-06-26T19:10:43.706000Z",
+    "local_datetime": "2021-06-26T12:10:43-07:00",
+    "local_date": "2021-06-26",
+    "local_time_zone": "America/Vancouver",
+    "platform": "sentinel-2b",
+    "constellation": "sentinel-2",
+    "mgrs_tile": "10UEA",
+    "product_uri": "S2B_MSIL2A_20210626T185919_N0500_R013_T10UEA_20230202T143107.SAFE",
+    "relative_orbit": 13,
+    "datatake_id": "GS2B_20210626T185919_022490_N05.00",
+    "processing_baseline": "05.00",
+    "eo_cloud_cover_pct_whole_tile": 0.587326,
+    "s2_scene_classification_pct_whole_tile": {
+      "s2:degraded_msi_data_percentage": 0,
+      "s2:nodata_pixel_percentage": 68.024635,
+      "s2:saturated_defective_pixel_percentage": 0,
+      "s2:dark_features_percentage": 0.857025,
+      "s2:cloud_shadow_percentage": 0,
+      "s2:vegetation_percentage": 71.190453,
+      "s2:not_vegetated_percentage": 8.982375,
+      "s2:water_percentage": 2.404672,
+      "s2:unclassified_percentage": 0.068265,
+      "s2:medium_proba_clouds_percentage": 0.01434,
+      "s2:high_proba_clouds_percentage": 0.001266,
+      "s2:thin_cirrus_percentage": 0.57172,
+      "s2:snow_ice_percentage": 15.909883
+    },
+    "scl_class_pct_within_bbox": {
+      "values": {
+        "dark_area_pixels": 0.994,
+        "vegetation": 79.976,
+        "not_vegetated": 17.135,
+        "water": 1.826,
+        "unclassified": 0.068,
+        "cloud_medium_probability": 0.0
+      },
+      "how": "Computed by build_lytton.py from this item's 'scl' asset (20 m) over the bbox.",
+      "scl_asset_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/10/U/EA/2021/6/S2B_10UEA_20210626_1_L2A/SCL.tif"
+    },
+    "primary_item_scl_nodata_pct_within_bbox": 0.0,
+    "fill_items": [
+      {
+        "stac_item_id": "S2B_10UFA_20210626_1_L2A",
+        "stac_item_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_10UFA_20210626_1_L2A",
+        "visual_asset_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/10/U/FA/2021/6/S2B_10UFA_20210626_1_L2A/TCI.tif",
+        "acquisition_datetime_utc": "2021-06-26T19:10:40.274000Z",
+        "datatake_id": "GS2B_20210626T185919_022490_N05.00",
+        "role": "Same datatake, adjacent MGRS tile. Used only where the primary item has no pixels (tile area east of the 10UEA tile edge, outside the bbox)."
+      }
+    ],
+    "visual_check": "Inspected a 700 px preview of the whole bbox and a 10 m crop of the village: no cloud, smoke or haze over the bbox. Clearest scene of the before window. The 29 Jun 2021 scene (day before the fire, eo:cloud_cover 0.005) was rejected because a smoke plume sits in the SE corner of the bbox and a light haze covers the valley. Outside the bbox, the west part of z10 tile 165/346 is beyond this orbit's swath and is painted neutral grey (see neutral_fill).",
+    "tiles": "before/{z}/{x}/{y}.jpg",
+    "tile_count": 94,
+    "neutral_fill": {
+      "rgb": [
+        100,
+        100,
+        100
+      ],
+      "tiles": [
+        {
+          "z": 10,
+          "x": 165,
+          "y": 346,
+          "filled_pct": 24.16
+        }
+      ],
+      "note": "Pixels with no Sentinel-2 data in either the primary or fill item (outside the satellite swath, outside the bbox) are painted this flat grey."
+    },
+    "stac_search": {
+      "method": "POST",
+      "url": "https://earth-search.aws.element84.com/v1/search",
+      "body": {
+        "collections": [
+          "sentinel-2-l2a"
+        ],
+        "bbox": [
+          -121.66,
+          50.19,
+          -121.5,
+          50.28
+        ],
+        "datetime": "2021-06-10T00:00:00Z/2021-06-29T23:59:59Z",
+        "limit": 100
+      },
+      "items_returned": 33,
+      "retrieved_utc": "2026-10-13T19:16:14Z"
+    }
+  },
+  "after": {
+    "stac_item_id": "S2A_10UEA_20210724_1_L2A",
+    "stac_item_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_10UEA_20210724_1_L2A",
+    "visual_asset_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/10/U/EA/2021/7/S2A_10UEA_20210724_1_L2A/TCI.tif",
+    "acquisition_datetime_utc": "2021-07-24T19:20:43.881000Z",
+    "local_datetime": "2021-07-24T12:20:43-07:00",
+    "local_date": "2021-07-24",
+    "local_time_zone": "America/Vancouver",
+    "platform": "sentinel-2a",
+    "constellation": "sentinel-2",
+    "mgrs_tile": "10UEA",
+    "product_uri": "S2A_MSIL2A_20210724T190921_N0500_R056_T10UEA_20230127T182554.SAFE",
+    "relative_orbit": 56,
+    "datatake_id": "GS2A_20210724T190921_031799_N05.00",
+    "processing_baseline": "05.00",
+    "eo_cloud_cover_pct_whole_tile": 4.585963,
+    "s2_scene_classification_pct_whole_tile": {
+      "s2:degraded_msi_data_percentage": 0.0004,
+      "s2:nodata_pixel_percentage": 0,
+      "s2:saturated_defective_pixel_percentage": 0,
+      "s2:dark_features_percentage": 3.95641,
+      "s2:cloud_shadow_percentage": 1.780289,
+      "s2:vegetation_percentage": 67.056125,
+      "s2:not_vegetated_percentage": 12.828441,
+      "s2:water_percentage": 1.645439,
+      "s2:unclassified_percentage": 0.568296,
+      "s2:medium_proba_clouds_percentage": 2.426691,
+      "s2:high_proba_clouds_percentage": 2.158596,
+      "s2:thin_cirrus_percentage": 0.000677,
+      "s2:snow_ice_percentage": 7.579032
+    },
+    "scl_class_pct_within_bbox": {
+      "values": {
+        "dark_area_pixels": 10.717,
+        "vegetation": 51.634,
+        "not_vegetated": 35.805,
+        "water": 1.503,
+        "unclassified": 0.34
+      },
+      "how": "Computed by build_lytton.py from this item's 'scl' asset (20 m) over the bbox.",
+      "scl_asset_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/10/U/EA/2021/7/S2A_10UEA_20210724_1_L2A/SCL.tif"
+    },
+    "primary_item_scl_nodata_pct_within_bbox": 0.0,
+    "fill_items": [
+      {
+        "stac_item_id": "S2A_10UFA_20210724_1_L2A",
+        "stac_item_url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_10UFA_20210724_1_L2A",
+        "visual_asset_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/10/U/FA/2021/7/S2A_10UFA_20210724_1_L2A/TCI.tif",
+        "acquisition_datetime_utc": "2021-07-24T19:20:39.398000Z",
+        "datatake_id": "GS2A_20210724T190921_031799_N05.00",
+        "role": "Same datatake, adjacent MGRS tile. Used only where the primary item has no pixels (tile area east of the 10UEA tile edge, outside the bbox)."
+      }
+    ],
+    "visual_check": "Inspected a 700 px preview of the whole bbox and a 10 m crop of the village: no cloud or smoke over the bbox; burn scar clearly visible on the slopes east of the Fraser River and around the village. Rejected after the same check: 9 Jul (haze, cloud in SE), 11 Jul (haze on E edge, cumulus SW), 14 Jul (smoke plume over E third), 19 Jul (smoke plume on E edge), 29 Jul (thick smoke over the whole bbox although eo:cloud_cover is 2.8), 3 Aug (cumulus in W half), 13 Aug (haze over E half). Outside the bbox, a smoke plume is visible east of it in the z10-z12 edge tiles.",
+    "tiles": "after/{z}/{x}/{y}.jpg",
+    "tile_count": 94,
+    "neutral_fill": {
+      "rgb": [
+        100,
+        100,
+        100
+      ],
+      "tiles": [],
+      "note": "None: every tile pixel carries Sentinel-2 data."
+    },
+    "stac_search": {
+      "method": "POST",
+      "url": "https://earth-search.aws.element84.com/v1/search",
+      "body": {
+        "collections": [
+          "sentinel-2-l2a"
+        ],
+        "bbox": [
+          -121.66,
+          50.19,
+          -121.5,
+          50.28
+        ],
+        "datetime": "2021-07-02T00:00:00Z/2021-08-31T23:59:59Z",
+        "limit": 100
+      },
+      "items_returned": 100,
+      "retrieved_utc": "2026-10-13T19:16:14Z"
+    }
+  }
+}

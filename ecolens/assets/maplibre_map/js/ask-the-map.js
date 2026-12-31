@@ -81,8 +81,10 @@ const AskTheMap = (function () {
     const GLOBAL_WORDS = /^(the\s+)?(world|globe|planet|earth|anywhere|everywhere)$/i;
 
     /**
-     * Pull the place phrase out of the question: the LAST
-     * "in/near/around/at/for/across <place>" clause wins.
+     * Pull the place phrase(s) out of the question: the LAST
+     * "in/near/around/at/for/across/over <place>" clause wins, unless the
+     * question compares places ("Canada and the US", "California vs
+     * Oregon"), in which case every named place is kept, two at most.
      * "wildfires and evacuations in BC" → "BC". No alias tables —
      * disambiguation is the geocoder ranking's job (see rankGeocode).
      */
@@ -119,37 +121,274 @@ const AskTheMap = (function () {
         'season', 'year', 'week', 'month', 'day', 'days', 'weeks', 'months',
         'years',
         'please', 'thanks', 'thank', 'me', 'us', 'you', 'them',
+        // Added 2026-10-13: never part of a place name, capitalised or not.
+        'my', 'our', 'your', 'ok', 'okay', 'hi', 'hey', 'hello',
+        'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday',
+        'sunday', 'january', 'february', 'march', 'april', 'june', 'july',
+        'august', 'september', 'october', 'november', 'december',
+        // prepositions and comparison words: a new clause, not more name
+        'in', 'near', 'around', 'across', 'throughout', 'within', 'for', 'at',
+        'from', 'to', 'by', 'about', 'between', 'into', 'like', 'as',
+        'inside', 'outside', 'versus', 'vs', 'v', 'against', 'than',
+        'compare', 'compares', 'compared', 'comparing',
     ]);
 
+    /**
+     * Words that end a place phrase only when written in lowercase: "Kelowna
+     * bad today", "over the last week", "Oregon evacuation orders". Written
+     * with a capital inside a name they belong to it: "Lower Mainland",
+     * "Greater Vancouver", "Mountain View".
+     */
+    const SOFT_STOP_WORDS = new Set([
+        'any', 'anything', 'some', 'all', 'every', 'much', 'many', 'more',
+        'less', 'fewer', 'very', 'too', 'also', 'still', 'again', 'not', 'no',
+        'yes', 'his', 'her',
+        'worse', 'better', 'bigger', 'smaller', 'higher', 'lower', 'larger',
+        'greater', 'hotter', 'drier', 'wetter', 'safer', 'bad', 'good', 'safe',
+        'last', 'past', 'next', 'previous', 'few', 'couple', 'coming',
+        'yesterday', 'tomorrow', 'hour', 'hours', 'minutes', 'night',
+        'morning', 'evening', 'afternoon', 'weekend', 'usual', 'normal',
+        'average',
+        // imperatives that open a question
+        'tell', 'list', 'give', 'find', 'display', 'check', 'explain',
+        'describe', 'look', 'search', 'zoom', 'map', 'view',
+        // hazard nouns that follow a place
+        'warnings', 'warning', 'alerts', 'orders', 'evacuation', 'evacuations',
+        'measures', 'conditions', 'activity', 'situation', 'news', 'updates',
+        'status', 'detections', 'hotspots', 'cyclone', 'cyclones',
+        'hurricane', 'hurricanes', 'typhoon', 'typhoons', 'volcano',
+        'volcanoes', 'eruption', 'eruptions', 'tsunami', 'tsunamis',
+        'droughts', 'flooding', 'haze', 'quality', 'emergency', 'pollution',
+    ]);
+
+    function isStop(bare, mode) {
+        const lower = String(bare || '').toLowerCase().replace(/\.$/, '');
+        if (STOP_WORDS.has(lower)) return true;
+        return SOFT_STOP_WORDS.has(lower) && !(mode.caps && startsUpper(bare));
+    }
+
     // Lowercase words that legitimately sit inside a place name — but only
-    // when a capitalised word follows: "Isle of Man", "Rio de Janeiro".
+    // when a name word follows: "Isle of Man", "Rio de Janeiro",
+    // "Republic of the Congo". "and" is not here: "Canada and the US" is two
+    // places, and "Trinidad and Tobago" is settled by the geocoder (see
+    // resolveAreas), not by guessing.
     const CONNECTORS = new Set(['of', 'de', 'del', 'da', 'du', 'la', 'le',
-        'los', 'las', 'upon', 'on', 'the', 'and', 'di', 'van', 'von']);
+        'los', 'las', 'upon', 'on', 'the', 'di', 'van', 'von']);
+    // The ones that can also START a name in lowercase text: "los angeles".
+    const PARTICLES = new Set(['de', 'del', 'da', 'du', 'la', 'le', 'los',
+        'las', 'di', 'van', 'von']);
     const ARTICLES = new Set(['the', 'a', 'an']);
 
-    const looksCapitalised = (w) => /^[A-ZÀ-Þ]/.test(w) || /^[A-Z]{2,}$/.test(w);
+    // A place phrase that is only these words is not a place: "the area",
+    // "the north". "Bay Area" and "North Vancouver" still are.
+    const GENERIC_WORDS = new Set(['area', 'areas', 'region', 'regions', 'zone',
+        'zones', 'place', 'places', 'vicinity', 'neighbourhood', 'neighborhood',
+        'city', 'town', 'province', 'state', 'country', 'county', 'district',
+        'community', 'location', 'spot', 'north', 'south', 'east', 'west',
+        'northern', 'southern', 'eastern', 'western', 'central', 'interior',
+        'coast', 'border', 'downtown', 'suburbs', 'outskirts']);
 
-    function walkPlace(words) {
-        const out = [];
-        for (let i = 0; i < words.length && out.length < 6; i++) {
-            const bare = words[i].replace(/[^A-Za-zÀ-ÿ'.-]/g, '');
-            if (!bare) break;
-            const lower = bare.toLowerCase();
-            if (out.length === 0 && ARTICLES.has(lower)) continue; // "in the Okanagan"
-            if (CONNECTORS.has(lower)) {
-                const nextRaw = words[i + 1];
-                const next = nextRaw && nextRaw.replace(/[^A-Za-zÀ-ÿ'.-]/g, '');
-                if (out.length && next && looksCapitalised(next) &&
-                    !STOP_WORDS.has(next.toLowerCase())) {
-                    out.push(words[i]);
-                    continue;
-                }
-                break;
-            }
-            if (STOP_WORDS.has(lower)) break;
-            out.push(words[i]);
+    // Capitalised words a question carries that are not places: the data
+    // sources and the app itself. Vocabulary, not a place list — it only
+    // stops "What's on the GDACS wire" from being geocoded.
+    const NOT_PLACE_NAMES = new Set(['ok', 'okay', 'hi', 'hey', 'hello', 'fyi',
+        'asap', 'ps', 'pm', 'am', 'aqi', 'nasa', 'gdacs', 'firms', 'usgs', 'nws',
+        'noaa', 'viirs', 'modis', 'esa', 'goes', 'gis', 'tv', 'lol', 'ecolens',
+        'atlas', 'open-meteo', 'meteo', 'getis', 'ord', 'copernicus',
+        'sentinel', 'landsat', 'himawari']);
+
+    const bareWord = (w) => String(w || '').replace(/[^A-Za-zÀ-ÿ'’.-]/g, '');
+    const startsUpper = (w) => /^[A-ZÀ-Þ]/.test(w || '');
+
+    // "US", "LA", "BC", "U.S." — but not in a question typed in capitals.
+    function isAcronym(bare, mode) {
+        if (!mode.acronyms) return false;
+        const plain = bare.replace(/\./g, '');
+        return /^[A-Z]{2,5}$/.test(plain) && !NOT_PLACE_NAMES.has(plain.toLowerCase());
+    }
+
+    /**
+     * How capitals are read. In a mixed-case question ("Smoke in Los Angeles
+     * today") the reader's own capitals mark the name, so a place phrase is
+     * the run of capitalised words — "Kelowna", never "Kelowna bad". A
+     * question typed all lowercase or in Title Case carries no such marks,
+     * and the phrase runs to the first stop word instead.
+     */
+    function caseMode(words) {
+        const bares = words.map(bareWord).filter(Boolean);
+        const hasLower = bares.some(b => /^[a-zß-ÿ]/.test(b));
+        const capsAfterFirst = bares.slice(1).some(b => startsUpper(b));
+        return {
+            caps: hasLower && capsAfterFirst,
+            acronyms: /[a-z]/.test(words.join(' ')),
+        };
+    }
+
+    // Is the next word after this connector run part of the name?
+    function connectorBridges(words, i, mode) {
+        for (let j = i + 1; j < words.length && j < i + 4; j++) {
+            const b = bareWord(words[j]);
+            if (!b) return false;
+            const lower = b.toLowerCase();
+            if (CONNECTORS.has(lower) && !startsUpper(b)) continue;
+            if (isAcronym(b, mode)) return true;
+            return (!mode.caps || startsUpper(b)) && !isStop(b, mode);
         }
-        return out.join(' ').replace(/[\s,.\-]+$/, '').trim();
+        return false;
+    }
+
+    /**
+     * Walk one place name forward from words[i0]. Returns the name, where it
+     * started and where it stopped, so the caller can look for a second
+     * place after "and"/"vs" and skip the words it has already used.
+     */
+    function walkPlace(words, i0, mode) {
+        const out = [];
+        let i = i0, start = -1, terminal = false;
+        for (; i < words.length && out.length < 6; i++) {
+            const raw = words[i];
+            const bare = bareWord(raw);
+            if (!bare) break;
+            const lower = bare.toLowerCase().replace(/\.$/, '');
+            const acr = isAcronym(bare, mode);
+            if (!out.length && !acr && ARTICLES.has(lower)) continue; // "in the Okanagan"
+            let take;
+            if (acr) {
+                take = true;
+            } else if (mode.caps) {
+                if (startsUpper(bare)) {
+                    take = !isStop(bare, mode);
+                } else if (CONNECTORS.has(lower)) {
+                    take = out.length > 0 && connectorBridges(words, i, mode);
+                } else if (!out.length && !isStop(bare, mode) &&
+                    startsUpper(bareWord(words[i + 1]))) {
+                    continue; // "in northern California": the name is the capitalised word
+                } else {
+                    take = false;
+                }
+            } else if (CONNECTORS.has(lower)) {
+                take = (out.length > 0 || PARTICLES.has(lower)) &&
+                    connectorBridges(words, i, mode);
+            } else if (lower === 'us' && i > i0 &&
+                ARTICLES.has(bareWord(words[i - 1]).toLowerCase())) {
+                take = true; // "the us" is the country, not the pronoun
+            } else {
+                take = !isStop(bare, mode);
+            }
+            if (!take) break;
+            if (start < 0) start = i;
+            // "Canada's fires": the possessive ends the name — unless the
+            // name carries on ("King's Lynn") or ends there ("St. John's").
+            const nextBare = bareWord(words[i + 1]);
+            const nextIsName = !!nextBare && (isAcronym(nextBare, mode) ||
+                ((!mode.caps || startsUpper(nextBare)) && !isStop(nextBare, mode)));
+            const possessive = (nextBare && !nextIsName) ? /^(.{2,})['’]s$/i.exec(bare) : null;
+            let word = possessive ? possessive[1]
+                : raw.replace(/^[^A-Za-zÀ-ÿ]+/, '').replace(/[?!;:"”)\]]+$/, '');
+            if (acr) word = bare.replace(/\./g, ''); // "U.S." → "US"
+            out.push(word);
+            // A sentence ends at ?, !, ; or : — and at a full stop after a
+            // whole word ("Oregon.") but not an abbreviation ("St.").
+            if (/[?!;:]$/.test(raw) ||
+                (!acr && /\.$/.test(raw) && bare.replace(/\.$/, '').length > 3)) {
+                terminal = true;
+            }
+            if (possessive || terminal) { i++; break; }
+        }
+        const text = out.join(' ').replace(/[\s,.\-]+$/, '').trim();
+        return { text, start, end: i, terminal };
+    }
+
+    // "and" may join two places or sit inside one name; the strong ones
+    // always separate two places.
+    const STRONG_SEPARATORS = new Set(['vs', 'vs.', 'v', 'v.', 'versus', 'or',
+        'against', 'than']);
+
+    /**
+     * Walk a list of places: "Canada and the US", "California vs Oregon",
+     * "BC compared to Alberta", "Oregon, Washington and Idaho".
+     */
+    function walkList(words, i0, mode, compare) {
+        const items = [];
+        let i = i0, sep = null;
+        for (let guard = 0; guard < 4; guard++) {
+            const r = walkPlace(words, i, mode);
+            if (!r.text) break;
+            items.push({ raw: r.text, start: r.start, end: r.end, sep });
+            i = r.end;
+            if (r.terminal) break;
+            const w = bareWord(words[i]).toLowerCase();
+            let width = 1;
+            if (w === 'and' || words[i] === '&') sep = 'and';
+            else if (STRONG_SEPARATORS.has(w)) sep = 'strong';
+            else if (w === 'compared' && /^(to|with)$/i.test(bareWord(words[i + 1]))) {
+                sep = 'strong'; width = 2;
+            } else if (compare && w === 'with') sep = 'strong';
+            else break;
+            let j = i + width;
+            // "than in Alberta", "and near Kamloops": skip a preposition
+            if (PLACE_PREPS.has(bareWord(words[j]).toLowerCase())) j++;
+            if (!walkPlace(words, j, mode).text) break; // "fires and smoke": not a list
+            i = j;
+        }
+        // "Oregon, Washington and Idaho": before an "and", commas list places
+        // too. "Darwin, Australia" on its own stays one place.
+        if (items.length > 1) {
+            const split = [];
+            for (const it of items) {
+                const parts = it.raw.split(/\s*,\s*/).filter(Boolean);
+                parts.forEach((p, k) => split.push(Object.assign({}, it,
+                    { raw: p, sep: k ? 'comma' : it.sep })));
+            }
+            return { items: split, end: i };
+        }
+        return { items, end: i };
+    }
+
+    /**
+     * Walk back from a comparison word for the place before it:
+     * "California vs Oregon", "Is BC worse than Alberta?". Skips up to two
+     * words like "fires" or "worse" between the name and the comparison.
+     */
+    function walkBack(words, k, mode) {
+        let i = k - 1, skipped = 0;
+        const nameWord = (b) => isAcronym(b, mode) ||
+            ((!mode.caps || startsUpper(b)) && !isStop(b, mode));
+        while (i >= 0 && skipped < 2) {
+            const b = bareWord(words[i]);
+            if (!b || nameWord(b)) break;
+            if (!isStop(b, mode) && !(mode.caps && !startsUpper(b))) break;
+            i--; skipped++;
+        }
+        let first = -1;
+        for (let n = 0; i >= 0 && n < 4; i--, n++) {
+            const b = bareWord(words[i]);
+            if (!b) break;
+            if (nameWord(b)) { first = i; continue; }
+            // "Rio de Janeiro": a connector between two name words
+            if (first >= 0 && CONNECTORS.has(b.toLowerCase()) && !startsUpper(b) &&
+                i > 0 && nameWord(bareWord(words[i - 1]))) continue;
+            break;
+        }
+        if (first < 0) return null;
+        const r = walkPlace(words, first, mode);
+        return r.text ? { raw: r.text, start: r.start, end: r.end, sep: null } : null;
+    }
+
+    // Words that open a place phrase.
+    const PLACE_PREPS = new Set(['in', 'near', 'around', 'across', 'throughout',
+        'within', 'for', 'at', 'of', 'over', 'about', 'between', 'inside']);
+    // A question that sets places side by side.
+    const COMPARE_CUE = /\bcompar(e|es|ed|ing|ison)\b|\bvs\b\.?|\bversus\b|\bagainst\b|\bthan\b|\bdifference between\b/i;
+    // Openers that only introduce a place in a comparison.
+    const COMPARE_OPENERS = new Set(['compare', 'compares', 'comparing', 'vs',
+        'vs.', 'v.', 'versus', 'against', 'than', 'with', 'to']);
+    const MAX_PLACES = 2;
+
+    // Is this word part of the question's hazard vocabulary?
+    function isVocab(raw) {
+        return Object.keys(TOPIC_PATTERNS).some(k => TOPIC_PATTERNS[k].test(raw)) ||
+            DEEP_PATTERNS.test(raw) || GLOBAL_CUES.test(raw) || NEAR_ME_PATTERNS.test(raw);
     }
 
     /**
@@ -174,18 +413,144 @@ const AskTheMap = (function () {
         return ADMIN_ABBREV[key] || place;
     }
 
-    function extractPlace(text) {
-        const cleaned = text.replace(/[?.!]+\s*$/, '');
-        if (NEAR_ME_PATTERNS.test(cleaned)) return null; // "near me" is not a place
-        const re = /\b(?:in|near|around|across|throughout|within|for|at|of)\s+(.{2,80})/gi;
-        let best = null, m;
-        while ((m = re.exec(cleaned)) !== null) {
-            const place = walkPlace(m[1].trim().split(/\s+/));
-            if (place.length >= 2 && !STOP_WORDS.has(place.toLowerCase())) best = place;
+    /**
+     * Every place phrase in the question, in reading order.
+     *
+     * The old extractor matched "<preposition> <rest of sentence>" with one
+     * greedy regex, so in "measures … for fires in Oregon" the "for" clause
+     * swallowed "in Oregon" and the place was never seen; "Los" (a name
+     * particle) ended "Los Angeles" before it began; and "the US" stopped on
+     * the pronoun "us". All three answered for the current map view without
+     * a word. Now each preposition is tried in turn, the walk knows where it
+     * stopped, and a comparison keeps both of its places.
+     */
+    function findPlacePhrases(words, mode, compare) {
+        const found = [];
+        for (let i = 0; i < words.length; i++) {
+            const w = bareWord(words[i]).toLowerCase();
+            if (!(PLACE_PREPS.has(w) || (compare && COMPARE_OPENERS.has(w)))) continue;
+            const r = walkList(words, i + 1, mode, compare);
+            if (r.items.length) {
+                found.push(r.items);
+                i = r.end - 1; // "Isle of Man": don't re-read "of Man"
+            }
         }
-        if (!best || NEAR_ME_PATTERNS.test(best)) return null;
-        if (GLOBAL_WORDS.test(best)) return null; // the planet is not a place
-        return { raw: best, query: expandAbbrev(best) };
+        if (compare) {
+            // "California vs Oregon": the place before the comparison word
+            for (let k = 1; k < words.length; k++) {
+                const w = bareWord(words[k]).toLowerCase();
+                const strong = STRONG_SEPARATORS.has(w) ||
+                    (/^compar/.test(w) && /^(to|with|against)$/i.test(bareWord(words[k + 1])));
+                if (!strong) continue;
+                const left = walkBack(words, k, mode);
+                if (left) found.push([left]);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Names with no preposition in front of them: "Is Oregon on fire?",
+     * "BC wildfires". Only a capitalised word inside a mixed-case sentence,
+     * or an acronym, counts — the first word of a sentence is capitalised
+     * for grammar ("Major earthquakes", "Forest fires"), not because it is a
+     * place. These are geocoded strictly (see strictHits).
+     */
+    function findBareNames(words, mode, compare) {
+        const found = [];
+        for (let i = 0; i < words.length; i++) {
+            const b = bareWord(words[i]);
+            if (!b || /\d/.test(words[i])) continue;
+            const acr = isAcronym(b, mode);
+            const title = mode.caps && i > 0 && startsUpper(b);
+            const leadPair = mode.caps && i === 0 && startsUpper(b) &&
+                startsUpper(bareWord(words[1])) &&
+                !isStop(bareWord(words[1]), mode); // "Los Angeles smoke"
+            if (!(acr || title || leadPair)) continue;
+            const lower = b.toLowerCase().replace(/\.$/, '');
+            if (NOT_PLACE_NAMES.has(lower) || isVocab(words[i])) continue;
+            if (!acr && isStop(b, mode)) continue;
+            const r = walkList(words, i, mode, compare);
+            if (r.items.length) {
+                found.push(r.items.map(it => Object.assign(it, { weak: true })));
+                i = r.end - 1;
+            }
+        }
+        return found;
+    }
+
+    function normName(s) {
+        return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    }
+    const NAME_FILLER = new Set(['and', 'the', 'of']);
+
+    /** Every word the reader typed appears in the candidate's own name. */
+    function nameMatches(hitName, phrase) {
+        const have = new Set(normName(String(hitName || '').split(',')[0]));
+        const want = normName(String(phrase || '').split(',')[0])
+            .filter(w => !NAME_FILLER.has(w));
+        return want.length > 0 && want.every(w => have.has(w));
+    }
+
+    /** The candidate's own name is exactly the words typed, nothing more. */
+    function sameName(hitName, phrase) {
+        const have = normName(String(hitName || '').split(',')[0]).filter(w => !NAME_FILLER.has(w));
+        return nameMatches(hitName, phrase) &&
+            have.every(w => normName(String(phrase || '').split(',')[0]).includes(w));
+    }
+
+    function extractPlaces(text) {
+        const cleaned = text.replace(/[?.!]+\s*$/, '').trim();
+        const words = cleaned.split(/\s+/).filter(Boolean);
+        const compare = COMPARE_CUE.test(cleaned);
+        let mode = caseMode(words);
+        let phrases = findPlacePhrases(words, mode, compare);
+        // A capitalised word elsewhere ("What does EcoLens say about fires
+        // in kelowna") must not make a lowercase name invisible.
+        if (!phrases.length && mode.caps) {
+            mode = { caps: false, acronyms: mode.acronyms };
+            phrases = findPlacePhrases(words, mode, compare);
+            mode = caseMode(words);
+        }
+        if (!phrases.length) phrases = findBareNames(words, mode, compare);
+        if (!phrases.length) return null;
+
+        // One place unless the question compares: then all of them, in
+        // the order they were written.
+        let items = compare ? [].concat.apply([], phrases) : phrases[phrases.length - 1];
+        const seen = new Set();
+        // (A stop word can only be a whole phrase when the walk accepted it
+        // on purpose: "the US", "the us".)
+        items = items
+            .filter(it => it.raw.length >= 2)
+            .filter(it => !NEAR_ME_PATTERNS.test(it.raw))
+            .filter(it => !GLOBAL_WORDS.test(it.raw)) // the planet is not a place
+            .filter(it => normName(it.raw).some(w => !GENERIC_WORDS.has(w) && !NAME_FILLER.has(w)))
+            .sort((a, b) => a.start - b.start)
+            .filter(it => {
+                const key = normName(it.raw).join(' ');
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            });
+        if (!items.length) return null;
+
+        const places = items.slice(0, MAX_PLACES).map(it => ({
+            raw: it.raw, query: expandAbbrev(it.raw), weak: !!it.weak,
+        }));
+        const dropped = items.slice(MAX_PLACES).map(it => it.raw);
+        // "Trinidad and Tobago" or "Canada and Mexico"? Outside a comparison,
+        // two names joined by "and" are first looked up as one name; the
+        // geocoder decides (resolveAreas), not a list of countries.
+        let joined = null;
+        if (!compare && items.length === 2 && items[1].sep === 'and' &&
+            items[0].end <= items[1].start) {
+            const raw = words.slice(items[0].start, items[1].end).join(' ')
+                .replace(/[?!;:"”)\]]+$/, '').replace(/[\s,.\-]+$/, '');
+            joined = { raw, query: raw, weak: !!items[0].weak };
+        }
+        return { places, dropped, joined, compare: compare && places.length > 1 };
     }
 
     /**
@@ -194,9 +559,14 @@ const AskTheMap = (function () {
      *   question about "BC" means the province, not a bar named BC)
      * - Nominatim's own importance score carries most of the weight
      * - mild bias toward candidates nearer the current view, so
-     *   ambiguous names resolve to the user's part of the world
+     *   ambiguous names resolve to the user's part of the world. Nearness
+     *   settles a shared NAME (Victoria BC vs Victoria, Australia); it gets
+     *   a third of the weight when the candidate only shares a CODE with
+     *   what was typed — "LA" is Los Angeles' nickname but also Laos' ISO
+     *   code and Ladakh's state code, and a map left over India should not
+     *   turn "near LA" into Ladakh.
      */
-    function rankGeocode(results, viewCenter) {
+    function rankGeocode(results, viewCenter, query) {
         if (!results || !results.length) return null;
         let best = null, bestScore = -Infinity;
         for (const r of results) {
@@ -205,11 +575,26 @@ const AskTheMap = (function () {
                 r.type === 'state' || r.type === 'province') score += 5;
             if (viewCenter) {
                 const km = haversineKm(viewCenter.lat, viewCenter.lon, r.lat, r.lng);
-                score += Math.max(0, 3 - km / 3000); // ≤3 pts, fading over ~9000 km
+                const weight = (!query || nameMatches(r.name, query)) ? 3 : 1;
+                score += weight * Math.max(0, 1 - km / 9000); // fading over ~9000 km
             }
             if (score > bestScore) { bestScore = score; best = r; }
         }
         return best;
+    }
+
+    /**
+     * For a name found without a preposition ("Is Oregon on fire?") only a
+     * populated place or an administrative area whose own name is the word
+     * typed will do — never a street, a shop or a forest that happens to
+     * contain it. Acronyms ("BC", "LA") are matched by code, so they need
+     * the place or boundary class only.
+     */
+    function strictHits(results, place) {
+        const acronym = /^[A-Z.]{2,6}$/.test(place.raw);
+        return (results || []).filter(r =>
+            (r.cls === 'boundary' || r.cls === 'place') &&
+            (acronym || nameMatches(r.name, place.query)));
     }
 
     function parseIntent(text) {
@@ -219,19 +604,26 @@ const AskTheMap = (function () {
         // fires, official measures, and the whole GDACS wire for the view.
         const sweep = topics.length === 0;
         if (sweep) topics.push('fires', 'measures', 'wire');
-        const place = extractPlace(text);
+        const found = extractPlaces(text);
+        const places = found ? found.places : [];
         const nearMe = NEAR_ME_PATTERNS.test(text);
+        // Only the wire can be answered for the whole planet. "Near me"
+        // pins the question to somewhere, and so does a named place — even
+        // one that fails to geocode, since the reader asked about it.
+        const worldwideNoPlace = !nearMe &&
+            (GLOBAL_CUES.test(text) || topics.some(k => WORLD_BY_DEFAULT.includes(k)));
         return {
             topics,
             sweep,
             deep: DEEP_PATTERNS.test(text),
             nearMe,
-            place,
-            // Only the wire can be answered for the whole planet. A named
-            // place (even one that fails to geocode) or "near me" pins the
-            // question to somewhere.
-            worldwide: !place && !nearMe &&
-                (GLOBAL_CUES.test(text) || topics.some(k => WORLD_BY_DEFAULT.includes(k))),
+            place: places[0] || null,
+            places,
+            placesDropped: found ? found.dropped : [],
+            placeJoined: found ? found.joined : null,
+            compare: !!(found && found.compare),
+            worldwide: !places.length && worldwideNoPlace,
+            worldwideNoPlace,
             raw: text,
         };
     }
@@ -247,81 +639,229 @@ const AskTheMap = (function () {
 
     function havKm(lat1, lon1, lat2, lon2) { return haversineKm(lat1, lon1, lat2, lon2); }
 
+    // ---------- Nominatim etiquette ----------
+    //
+    // Nominatim allows one request a second. A comparison needs up to four
+    // lookups (two names, two boundaries), so this module spaces its own
+    // calls and remembers answers for the session.
+
+    const NOMINATIM_GAP_MS = 1100;
+    let nominatimNextAt = 0;
+
+    function nominatimTurn() {
+        const now = Date.now();
+        const at = Math.max(now, nominatimNextAt);
+        nominatimNextAt = at + NOMINATIM_GAP_MS;
+        return at > now ? new Promise(r => setTimeout(r, at - now)) : Promise.resolve();
+    }
+
+    function remember(cache, key, value, max) {
+        cache.set(key, value);
+        while (cache.size > max) cache.delete(cache.keys().next().value);
+    }
+
+    const geocodeCache = new Map();
+
+    async function geocodeQuery(query) {
+        const key = String(query).trim().toLowerCase();
+        if (geocodeCache.has(key)) return geocodeCache.get(key);
+        await nominatimTurn();
+        const results = (await window.MapCore.geocode(query)) || [];
+        if (results.length) remember(geocodeCache, key, results, 50); // never cache a failure
+        return results;
+    }
+
+    /**
+     * What the camera frames when the boundary's shape is known: the ring
+     * that holds the place's own centre point, plus any big ring right
+     * beside it (at least a third of its size, touching a box half again as
+     * large). The bounding box alone counts every far-off island: Chile's
+     * reaches Easter Island, Spain's the Canaries, and Tokyo's boundary in
+     * OpenStreetMap draws rings over the sea around the Izu and Ogasawara
+     * islands, bigger than the city itself, so "largest ring" missed too —
+     * the camera ended up over open sea. When no ring holds the point (an
+     * archipelago's centre can fall in the sea), the largest ring and any at
+     * least a seventh of its size are framed. A box wider than half the
+     * globe would frame the whole world. Without a shape, the bounding box.
+     */
+    function cameraBox(bbox, rings, lon, lat) {
+        if (!rings || !rings.length) return (bbox && bbox[2] - bbox[0] <= 180) ? bbox : null;
+        const size = r => (r.x1 - r.x0) * (r.y1 - r.y0);
+        const core = (lon != null && lat != null) ? rings.find(r =>
+            lon >= r.x0 && lon <= r.x1 && lat >= r.y0 && lat <= r.y1 && ringContains(lon, lat, r.poly[0])) : null;
+        let keep;
+        if (core) {
+            const w = (core.x1 - core.x0) / 2, h = (core.y1 - core.y0) / 2;
+            keep = rings.filter(r => r === core || (size(r) >= size(core) / 3 &&
+                r.x1 >= core.x0 - w && r.x0 <= core.x1 + w && r.y1 >= core.y0 - h && r.y0 <= core.y1 + h));
+        } else {
+            const biggest = Math.max.apply(null, rings.map(size));
+            keep = rings.filter(r => size(r) >= biggest / 7);
+        }
+        let x0 = 180, y0 = 90, x1 = -180, y1 = -90;
+        for (const r of keep) {
+            x0 = Math.min(x0, r.x0); y0 = Math.min(y0, r.y0);
+            x1 = Math.max(x1, r.x1); y1 = Math.max(y1, r.y1);
+        }
+        return (x1 - x0 <= 180) ? [x0, y0, x1, y1] : null;
+    }
+
+    /**
+     * Geocode one place and build its study area, or null when nothing
+     * matches. `results` may be passed in when they are already known.
+     */
+    async function resolvePlace(place, view, results) {
+        if (!results) results = await geocodeQuery(place.query);
+        // A road is the answer only when it is exactly what was typed:
+        // "Highway 97", yes; "Kelwona Way" in Bakersfield for a misspelt
+        // "Kelwona", no — that is a place the reader never named.
+        const usable = results.filter(r => r.cls !== 'highway' || sameName(r.name, place.query));
+        const pool = place.weak ? strictHits(usable, place) : usable;
+        const hit = rankGeocode(pool, view, place.query);
+        if (!hit) return null;
+        let radiusKm = DEFAULT_RADIUS_KM;
+        if (hit.bbox) {
+            const [w, s, e, n] = hit.bbox;
+            radiusKm = Math.min(700, Math.max(DEFAULT_RADIUS_KM,
+                Math.round(havKm(s, w, n, e) / 2)));
+        }
+        const area = {
+            lat: hit.lat, lon: hit.lng,
+            label: (hit.name || place.raw).split(',')[0],
+            // The full name is what Atlas matches jurisdictions
+            // against ("British Columbia, Canada"); the short
+            // label is only for display.
+            fullName: hit.name || place.raw,
+            bbox: hit.bbox, radiusKm,
+        };
+        // Administrative areas get scanned by their real shape.
+        const isAdmin = hit.cls === 'boundary' ||
+            hit.type === 'administrative' || hit.type === 'state' ||
+            hit.type === 'province' || hit.type === 'city' ||
+            hit.type === 'town' || hit.type === 'county' ||
+            hit.type === 'region';
+        if (isAdmin) {
+            // The boundary must be the one the ranking chose. Nominatim's
+            // first answer to "LA" is Laos and to "Washington" the city of
+            // Washington DC; the ranking picks Los Angeles and the state.
+            const poly = await fetchAreaPolygon(
+                hit === results[0] ? place.query : (hit.name || place.query), hit.name,
+                hit === results[0] ? 1 : 5);
+            if (poly) {
+                area.rings = poly.rings;
+                area.boundaryName = poly.name;
+            }
+        }
+        area.camera = cameraBox(hit.bbox, area.rings, hit.lng, hit.lat);
+        return area;
+    }
+
+    const quoted = (names) => names.map(n => '“' + n + '”');
+    function orList(names) {
+        const q = quoted(names);
+        return q.length > 1 ? q.slice(0, -1).join(', ') + ' or ' + q[q.length - 1] : q[0];
+    }
+    function andList(names) {
+        return names.length > 1
+            ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]
+            : names[0];
+    }
+
+    /** "(centred near Delhi, India)" — where the fallback answer actually looks. */
+    function viewDescription(view) {
+        if (!view) return '';
+        const where = (window.AnomalyDesk && window.AnomalyDesk.regionLabel)
+            ? window.AnomalyDesk.regionLabel(view.lat, view.lon)
+            : 'at ' + view.lat.toFixed(1) + '°, ' + view.lon.toFixed(1) + '°';
+        return ' (centred ' + where + ')';
+    }
+
     /**
      * The place named in the question ALWAYS wins. Priority:
-     * 1. geocoded place ("…in BC" → British Columbia, scan sized to its
-     *    bounding box, capped at 700 km)
+     * 1. geocoded place(s) ("…in BC" → British Columbia, scan sized to its
+     *    bounding box, capped at 700 km; "Canada and the US" → both,
+     *    answered side by side)
      * 2. "near me" → browser geolocation
      * 3. current viewport — and the answer says so explicitly.
      * A place that fails to geocode falls back to the viewport WITH a
-     * visible warning; it must never silently answer the wrong place.
+     * visible note naming it; it must never silently answer the wrong place.
+     *
+     * Resolves to { areas: [area, …], worldwide?: true }.
      */
-    async function resolveArea(intent) {
-        if (intent.place && window.MapCore && window.MapCore.geocode) {
-            try {
-                const results = await window.MapCore.geocode(intent.place.query);
-                const hit = rankGeocode(results, viewportCenter());
-                if (hit) {
-                    let radiusKm = DEFAULT_RADIUS_KM;
-                    if (hit.bbox) {
-                        const [w, s, e, n] = hit.bbox;
-                        radiusKm = Math.min(700, Math.max(DEFAULT_RADIUS_KM,
-                            Math.round(havKm(s, w, n, e) / 2)));
+    async function resolveAreas(intent) {
+        const places = intent.places || [];
+        if (places.length && window.MapCore && window.MapCore.geocode) {
+            const view = viewportCenter();
+            // "Trinidad and Tobago" is one place, "Canada and Mexico" two:
+            // look the pair up as one name first and keep it only when a
+            // result's own name holds every word of it.
+            if (intent.placeJoined) {
+                try {
+                    const results = await geocodeQuery(intent.placeJoined.query);
+                    const named = results.filter(r =>
+                        nameMatches(r.name, intent.placeJoined.query));
+                    if (named.length) {
+                        const area = await resolvePlace(intent.placeJoined, view, named);
+                        if (area) return { areas: [area] };
                     }
-                    const area = {
-                        lat: hit.lat, lon: hit.lng,
-                        label: (hit.name || intent.place.raw).split(',')[0],
-                        // The full name is what Atlas matches jurisdictions
-                        // against ("British Columbia, Canada"); the short
-                        // label is only for display.
-                        fullName: hit.name || intent.place.raw,
-                        bbox: hit.bbox, radiusKm,
-                    };
-                    // Administrative areas get scanned by their real shape.
-                    const isAdmin = hit.cls === 'boundary' ||
-                        hit.type === 'administrative' || hit.type === 'state' ||
-                        hit.type === 'province' || hit.type === 'city' ||
-                        hit.type === 'town' || hit.type === 'county' ||
-                        hit.type === 'region';
-                    if (isAdmin) {
-                        const poly = await fetchAreaPolygon(intent.place.query);
-                        if (poly) {
-                            area.rings = poly.rings;
-                            area.boundaryName = poly.name;
-                        }
-                    }
-                    return area;
-                }
-                const fallback = viewportCenter();
-                if (fallback) fallback.warning = 'No match for “' + intent.place.raw +
-                    '” in the place index, so these figures cover the area you are ' +
-                    'currently looking at. Naming a town, region or province gets a ' +
-                    'tighter answer.';
-                return fallback;
-            } catch (e) {
-                const fallback = viewportCenter();
-                if (fallback) fallback.warning = 'Place lookup failed (' + (e.message || 'network') + ') — answering for the current map view.';
-                return fallback;
+                } catch (e) { /* fall through to the two names */ }
             }
+            const found = [], missing = [];
+            for (const p of places) {
+                let area = null;
+                try { area = await resolvePlace(p, view); } catch (e) {
+                    console.warn('[AskTheMap] place lookup failed:', e.message);
+                }
+                if (area) found.push(area); else missing.push(p.raw);
+            }
+            if (found.length) {
+                const notes = [];
+                if (missing.length) {
+                    notes.push('I couldn’t find ' + orList(missing) + ', so this covers ' +
+                        andList(found.map(a => a.label)) + ' only.');
+                }
+                const dropped = intent.placesDropped || [];
+                if (dropped.length) {
+                    notes.push('I can set ' + MAX_PLACES + ' places side by side at a time, so ' +
+                        andList(quoted(dropped)) + (dropped.length > 1 ? ' are' : ' is') +
+                        ' left out — ask about ' + (dropped.length > 1 ? 'them' : 'it') +
+                        ' on its own.');
+                }
+                if (notes.length) found[0].warning = notes.join(' ');
+                return { areas: found };
+            }
+            const fallback = viewportCenter();
+            if (!fallback) return { areas: [] };
+            // A name found only by its capital letters may not have been a
+            // place at all: answer as if none were named, and say so.
+            if (places.every(p => p.weak) && intent.worldwideNoPlace) {
+                fallback.warning = 'I couldn’t find a place called ' + orList(missing) +
+                    ', so this is answered as if no place were named.';
+                return { areas: [fallback], worldwide: true };
+            }
+            fallback.warning = 'I couldn’t find ' + orList(missing) +
+                ' — showing the current map view' + viewDescription(fallback) + ' instead.';
+            return { areas: [fallback] };
         }
         return new Promise((resolve) => {
+            const done = (area) => resolve({ areas: area ? [area] : [] });
             if (intent.nearMe && navigator.geolocation) {
-                const fallback = setTimeout(() => resolve(viewportCenter()), 6000);
+                const fallback = setTimeout(() => done(viewportCenter()), 6000);
                 navigator.geolocation.getCurrentPosition(
                     (pos) => {
                         clearTimeout(fallback);
-                        resolve({
+                        done({
                             lat: pos.coords.latitude,
                             lon: pos.coords.longitude,
                             label: 'your location',
                             radiusKm: DEFAULT_RADIUS_KM,
                         });
                     },
-                    () => { clearTimeout(fallback); resolve(viewportCenter()); },
+                    () => { clearTimeout(fallback); done(viewportCenter()); },
                     { timeout: 5000, maximumAge: 300000 }
                 );
             } else {
-                resolve(viewportCenter());
+                done(viewportCenter());
             }
         });
     }
@@ -407,17 +947,33 @@ const AskTheMap = (function () {
      * anything that isn't a boundary (a POI, a street) so those keep the
      * radius behaviour, which is the right shape for a point of interest.
      */
-    async function fetchAreaPolygon(query) {
+    const polygonCache = new Map();
+
+    /**
+     * `expectName` is the display name of the place the ranking chose. The
+     * boundary is only used when Nominatim's answer IS that place — scanning
+     * Laos under the heading "Los Angeles" would be worse than a radius.
+     * `limit` > 1 when the chosen place is not Nominatim's first answer, so
+     * it can be picked out of the list by name.
+     */
+    async function fetchAreaPolygon(query, expectName, limit) {
+        const key = String(expectName || query).toLowerCase();
+        if (polygonCache.has(key)) return polygonCache.get(key);
         try {
+            await nominatimTurn();
             const resp = await fetch(
-                'https://nominatim.openstreetmap.org/search?format=json&limit=1' +
-                '&polygon_geojson=1&q=' + encodeURIComponent(query),
+                'https://nominatim.openstreetmap.org/search?format=json&limit=' +
+                (limit || 1) + '&polygon_geojson=1&q=' + encodeURIComponent(query),
                 { headers: { 'Accept': 'application/json' } });
-            const results = await resp.json();
-            const hit = results && results[0];
+            const results = (await resp.json()) || [];
+            const hit = expectName
+                ? results.find(r => r.display_name === expectName)
+                : results[0];
             const geom = hit && hit.geojson;
             if (!geom || (geom.type !== 'Polygon' && geom.type !== 'MultiPolygon')) return null;
-            return { geom, rings: buildRings(geom), name: hit.display_name };
+            const poly = { geom, rings: buildRings(geom), name: hit.display_name };
+            remember(polygonCache, key, poly, 6);
+            return poly;
         } catch (e) {
             console.warn('[AskTheMap] boundary fetch failed:', e.message);
             return null;
@@ -839,8 +1395,8 @@ const AskTheMap = (function () {
             const evac = texts.filter(t => /evacuat|shelter in place|leave the area/i.test(t.text));
             let body;
             if (!texts.length) {
-                body = 'No official alerts (NWS/GDACS) active within range right now. ' +
-                    'That covers agencies these feeds monitor — always confirm with local authorities.';
+                body = 'I found no alert in the two lists I read here: US weather alerts and the world disaster list. ' +
+                    'This is not an all-clear. I do not read Canadian or other national weather warnings: search the place on the map for those, and check your local authority.';
             } else {
                 body = texts.length + ' official alert' + (texts.length === 1 ? '' : 's') +
                     ' in range.';
@@ -923,14 +1479,26 @@ const AskTheMap = (function () {
         // A worldwide wire answer leaves the camera alone: zooming in on
         // wherever the map happened to be would contradict the head line.
         if (window.ecoMap && findings.area && !findings.worldwide) {
-            if (findings.area.bbox) {
-                // Frame the whole named region, not an arbitrary zoom on its centroid
-                const [w, s, e, n] = findings.area.bbox;
+            const areas = findings.areas || [findings.area];
+            // Frame every named region (a comparison frames both), not an
+            // arbitrary zoom on one centroid.
+            let box = null;
+            for (const a of areas) {
+                const b = a.camera !== undefined ? a.camera : a.bbox;
+                const ab = b || (a.bbox ? null : [a.lon, a.lat, a.lon, a.lat]);
+                if (!ab) { box = null; break; } // a world-spanning place with no outline
+                box = box ? [Math.min(box[0], ab[0]), Math.min(box[1], ab[1]),
+                    Math.max(box[2], ab[2]), Math.max(box[3], ab[3])] : ab.slice();
+            }
+            if (box && (areas.length > 1 || areas[0].bbox)) {
+                const [w, s, e, n] = box;
                 window.ecoMap.fitBounds([[w, s], [e, n]], { padding: 90, duration: 1200, maxZoom: 9 });
             } else {
+                const a = areas[0];
                 window.ecoMap.flyTo({
-                    center: [findings.area.lon, findings.area.lat],
-                    zoom: Math.max(window.ecoMap.getZoom(), 6.5),
+                    center: [a.lon, a.lat],
+                    // a country-sized place whose outline did not load
+                    zoom: a.bbox ? 3 : Math.max(window.ecoMap.getZoom(), 6.5),
                     duration: 1200,
                 });
             }
@@ -990,7 +1558,7 @@ const AskTheMap = (function () {
                     ? '<div class="atm-wire-detail">' + esc(it.detailKind) + ': ' + esc(it.detail) + '</div>'
                     : '') +
                 '<button type="button" class="atm-story" data-wire="' + sectionIndex + ':' + i + '">' +
-                'Read the story →</button>' +
+                'What we know →</button>' +
                 '</div>';
         });
         return html;
@@ -998,16 +1566,30 @@ const AskTheMap = (function () {
 
     function composeAnswer(findings, intent) {
         const when = findings.generated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        let html = findings.worldwide
-            ? '<div class="atm-head">On the GDACS wire · worldwide</div>'
-            : '<div class="atm-head">Around ' + esc(findings.area.label) +
-              ' · ' + scanLabel(findings.area, findings.radiusKm) + '</div>';
-        if (findings.area.warning) {
-            // Falling back to the map view is a normal outcome, not a fault.
-            // Red reads as "something broke" and makes a working answer look
-            // like an error report.
-            html += '<div class="atm-note">' + esc(findings.area.warning) + '</div>';
+        const areas = findings.areas || [findings.area];
+        let head;
+        if (findings.worldwide) {
+            head = 'On the GDACS wire · worldwide';
+        } else if (areas.length > 1) {
+            // Two places side by side: one head naming both, and each
+            // section titled with the place it covers.
+            const scans = areas.map(a => scanLabel(a, a.radiusKm || DEFAULT_RADIUS_KM));
+            head = scans.every(l => l === scans[0])
+                ? 'Around ' + andList(areas.map(a => a.label)) + ' · ' + scans[0]
+                : 'Around ' + andList(areas.map((a, i) => a.label + ' (' + scans[i] + ')'));
+        } else {
+            head = 'Around ' + findings.area.label + ' · ' +
+                scanLabel(findings.area, findings.radiusKm);
         }
+        let html = '<div class="atm-head">' + esc(head) + '</div>';
+        areas.forEach(a => {
+            if (a.warning) {
+                // Falling back to the map view is a normal outcome, not a fault.
+                // Red reads as "something broke" and makes a working answer look
+                // like an error report.
+                html += '<div class="atm-note">' + esc(a.warning) + '</div>';
+            }
+        });
         findings.sections.forEach((s, si) => {
             html += '<div class="atm-section">' +
                 '<div class="atm-title">' + esc(s.title) +
@@ -1015,19 +1597,22 @@ const AskTheMap = (function () {
                 // "latest earthquakes" also gets the USGS section) says so
                 // in its title, since the head line describes the view.
                 (s.key === 'wire' && s.worldwide && !findings.worldwide ? ' · worldwide' : '') +
+                (s.placeLabel ? ' · ' + esc(s.placeLabel) : '') +
                 '</div>' +
                 '<div class="atm-body">' + esc(s.body) + '</div>' +
                 (s.key === 'wire' ? wireItemsHtml(s, si) : '') +
                 '<div class="atm-source">Source: ' + esc(s.source) + '</div>' +
                 '</div>';
         });
-        if (findings.area.widenedKm) {
-            html += '<div class="atm-note">Some networks (air quality, official ' +
-                'alerts) have no station or polygon inside ' +
-                esc(findings.area.label) + ' itself, so those figures come from a ' +
-                findings.area.widenedKm + ' km radius instead. Fire and earthquake ' +
-                'counts are scanned against the real boundary.</div>';
-        }
+        areas.forEach(a => {
+            if (a.widenedKm) {
+                html += '<div class="atm-note">Some networks (air quality, official ' +
+                    'alerts) have no station or polygon inside ' +
+                    esc(a.label) + ' itself, so those figures come from a ' +
+                    a.widenedKm + ' km radius instead. Fire and earthquake ' +
+                    'counts are scanned against the real boundary.</div>';
+            }
+        });
         html += '<div class="atm-prov">Computed in your browser at ' + when +
             ' from the live data window. Nothing here is modeled or generated — ' +
             'counts and distances come straight from the mapped features' +
@@ -1051,12 +1636,18 @@ const AskTheMap = (function () {
      */
     function atlasPrompt(findings, intent) {
         const a = findings.area;
+        const areas = findings.areas || [a];
+        // A comparison names every place in the scope line and tags each
+        // finding with its place; the engine takes one jurisdiction, so the
+        // first place named is the study area.
+        const scope = areas.map(x => atlasScope(x, x.radiusKm || findings.radiusKm) +
+            ' latitude ' + x.lat.toFixed(3) + ', longitude ' + x.lon.toFixed(3)).join('; and ');
         return {
             prompt: intent.raw,
             studyArea: a.fullName || null,
-            context: 'Scope: ' + atlasScope(findings.area, findings.radiusKm) + ' latitude ' +
-                a.lat.toFixed(3) + ', longitude ' + a.lon.toFixed(3) + '. ' +
-                findings.sections.map(s => s.title + ': ' + s.body).join(' | '),
+            context: (areas.length > 1 ? 'Comparison. ' : '') + 'Scope: ' + scope + '. ' +
+                findings.sections.map(s => s.title + (s.placeLabel ? ' (' + s.placeLabel + ')' : '') +
+                    ': ' + s.body).join(' | '),
         };
     }
 
@@ -1066,9 +1657,9 @@ const AskTheMap = (function () {
     }
 
     /**
-     * "Read the story →" hands the wire item to the Flutter shell, which opens
-     * it in Environmental News. Items are looked up by index, never by
-     * attribute text, so nothing published ends up inside markup.
+     * "What we know →" opens the wire item's own page on the map. Items are
+     * looked up by index, never by attribute text, so nothing published ends
+     * up inside markup.
      */
     function bindStoryButtons(content, findings) {
         content.querySelectorAll('.atm-story').forEach((btn) => {
@@ -1077,12 +1668,7 @@ const AskTheMap = (function () {
                 const section = findings.sections[Number(ref[0])];
                 const item = section && section.items && section.items[Number(ref[1])];
                 if (!item) return;
-                if (window.EcoLensBridge && window.EcoLensBridge.sendToFlutter) {
-                    window.EcoLensBridge.sendToFlutter('openNewsStory',
-                        { id: item.id || null, url: item.url });
-                } else if (item.url) {
-                    window.open(item.url, '_blank', 'noopener'); // standalone browser
-                }
+                window.IntelligenceLayers.openWireEvent({ id: item.id, url: item.url });
             };
         });
     }
@@ -1099,101 +1685,101 @@ const AskTheMap = (function () {
                 top: calc(var(--masthead-h, 48px) + 12px);
                 left: calc(var(--rail-w, 46px) + 14px);
                 z-index: 260; width: min(460px, calc(100vw - 140px)); display: flex; gap: 8px;
-                background: var(--paper, #F2EFE4);
-                border: 1px solid var(--ink, #232019); border-radius: 3px; padding: 5px 5px 5px 8px;
+                background: var(--paper, #F1F8EB);
+                border: 1px solid var(--ink, #1A2B1F); border-radius: 3px; padding: 5px 5px 5px 8px;
                 box-shadow: 3px 3px 0 rgba(35,32,25,0.14); font-family: system-ui, sans-serif; }
-            #atm-bar:focus-within { border-color: var(--survey, #2B5A73); }
+            #atm-bar:focus-within { border-color: var(--survey, #2B6B45); }
             /* The layers flyout slides over this spot — hide the bar while open */
             body.flyout-open #atm-bar, body.flyout-open #atm-panel { display: none; }
             #atm-input { flex: 1; background: transparent; border: none; outline: none;
-                color: var(--ink, #232019); font-size: 13px; padding: 6px 8px; }
-            #atm-input::placeholder { color: var(--ink-faint, #8C8574);
+                color: var(--ink, #1A2B1F); font-size: 13px; padding: 6px 8px; }
+            #atm-input::placeholder { color: var(--ink-faint, #6C8072);
                 font-family: var(--serif, Georgia, serif); font-style: italic; }
-            #atm-go { background: var(--ink, #232019); color: var(--paper, #F2EFE4);
-                border: 1px solid var(--ink, #232019);
+            #atm-go { background: var(--ink, #1A2B1F); color: var(--paper, #F1F8EB);
+                border: 1px solid var(--ink, #1A2B1F);
                 border-radius: 3px; padding: 6px 16px; font-size: 12px; font-weight: 700; cursor: pointer; }
-            #atm-go:hover { background: var(--survey, #2B5A73); border-color: var(--survey, #2B5A73); }
+            #atm-go:hover { background: var(--survey, #2B6B45); border-color: var(--survey, #2B6B45); }
             #atm-panel { position: fixed;
                 top: calc(var(--masthead-h, 48px) + 62px);
                 left: calc(var(--rail-w, 46px) + 14px);
                 z-index: 259; width: min(460px, calc(100vw - 140px)); max-height: 55vh; overflow-y: auto;
-                background: var(--paper, #F2EFE4);
-                border: 1px solid var(--ink, #232019); border-radius: 3px; padding: 14px 16px;
-                box-shadow: 4px 4px 0 rgba(35,32,25,0.14); color: var(--ink, #232019); display: none;
+                background: var(--paper, #F1F8EB);
+                border: 1px solid var(--ink, #1A2B1F); border-radius: 3px; padding: 14px 16px;
+                box-shadow: 4px 4px 0 rgba(35,32,25,0.14); color: var(--ink, #1A2B1F); display: none;
                 font-family: system-ui, sans-serif; }
             .atm-scope .atm-live { margin-top: 11px; padding: 9px 11px;
                 background: var(--paper-deep, #EAE6D6);
-                border-left: 3px solid var(--survey, #2B5A73); border-radius: 3px; }
+                border-left: 3px solid var(--survey, #2B6B45); border-radius: 3px; }
             .atm-scope .atm-live-head { font-size: 11px; font-weight: 700;
                 text-transform: uppercase; letter-spacing: 1.1px;
-                color: var(--survey, #2B5A73); display: flex; align-items: center; gap: 7px; }
+                color: var(--survey, #2B6B45); display: flex; align-items: center; gap: 7px; }
             .atm-scope .atm-live-step { font-size: 11.5px; line-height: 1.45;
-                color: var(--ink-soft, #5B564A); margin-top: 5px; }
+                color: var(--ink-soft, #4F6454); margin-top: 5px; }
             .atm-scope .atm-spin { width: 9px; height: 9px; border-radius: 50%;
-                border: 2px solid var(--survey, #2B5A73); border-top-color: transparent;
+                border: 2px solid var(--survey, #2B6B45); border-top-color: transparent;
                 display: inline-block; animation: atm-spin 0.9s linear infinite; }
             @keyframes atm-spin { to { transform: rotate(360deg); } }
             @media (prefers-reduced-motion: reduce) {
                 .atm-scope .atm-spin { animation: none; }
             }
             .atm-scope .atm-answer { margin-top: 12px; padding: 12px 13px;
-                background: var(--paper-raised, #FBF9F1);
-                border: 1px solid var(--rule, #D9D2BF);
-                border-left: 3px solid var(--survey, #2B5A73); border-radius: 3px; }
+                background: var(--paper-raised, #F8FCF5);
+                border: 1px solid var(--rule, #CFE0C6);
+                border-left: 3px solid var(--survey, #2B6B45); border-radius: 3px; }
             .atm-scope .atm-answer-kicker { font-size: 8.5px; font-weight: 800;
                 letter-spacing: 1.4px; text-transform: uppercase;
-                color: var(--survey, #2B5A73); margin-bottom: 7px; }
+                color: var(--survey, #2B6B45); margin-bottom: 7px; }
             .atm-scope .atm-answer p { font-family: var(--serif, Georgia, serif);
-                font-size: 13px; line-height: 1.55; color: var(--ink, #232019);
+                font-size: 13px; line-height: 1.55; color: var(--ink, #1A2B1F);
                 margin: 0 0 8px; }
             .atm-scope .atm-answer .atlas-answer-row { display: flex;
                 justify-content: space-between; padding: 3px 0;
-                border-top: 1px solid var(--rule, #D9D2BF); font-size: 11.5px;
-                color: var(--ink-soft, #5B564A); }
+                border-top: 1px solid var(--rule, #CFE0C6); font-size: 11.5px;
+                color: var(--ink-soft, #4F6454); }
             .atm-scope .atm-jump { display: block; width: 100%; margin-top: 10px;
-                padding: 8px 11px; background: var(--survey, #2B5A73);
-                color: var(--paper-raised, #FBF9F1); border: none; border-radius: 3px;
+                padding: 8px 11px; background: var(--survey, #2B6B45);
+                color: var(--paper-raised, #F8FCF5); border: none; border-radius: 3px;
                 cursor: pointer; font-size: 11.5px; font-weight: 600; text-align: left; }
-            .atm-scope .atm-jump:hover { background: var(--ink, #232019); }
+            .atm-scope .atm-jump:hover { background: var(--ink, #1A2B1F); }
             .atm-scope .atm-note { font-size: 11.5px; line-height: 1.45;
-                color: var(--ink-soft, #5B564A); background: var(--paper-deep, #EAE6D6);
-                border-left: 2px solid var(--ink-faint, #8C8574); border-radius: 2px;
+                color: var(--ink-soft, #4F6454); background: var(--paper-deep, #EAE6D6);
+                border-left: 2px solid var(--ink-faint, #6C8072); border-radius: 2px;
                 padding: 7px 9px; margin-bottom: 11px; }
             .atm-scope .atm-head { font-size: 9px; font-weight: 700; text-transform: uppercase;
-                letter-spacing: 1.4px; color: var(--ink-faint, #8C8574); margin-bottom: 10px; }
+                letter-spacing: 1.4px; color: var(--ink-faint, #6C8072); margin-bottom: 10px; }
             .atm-scope .atm-section { margin-bottom: 12px; }
             .atm-scope .atm-title { font-size: 14px; font-weight: 700; margin-bottom: 3px;
                 font-family: var(--serif, Georgia, serif); }
-            .atm-scope .atm-body { font-size: 12.5px; line-height: 1.5; color: var(--ink-soft, #5B564A); }
-            .atm-scope .atm-source { font-size: 10px; color: var(--ink-faint, #8C8574); margin-top: 3px; }
-            .atm-scope .atm-prov { font-size: 10.5px; color: var(--ink-soft, #5B564A);
-                border-top: 1px solid var(--rule, #D9D2BF);
+            .atm-scope .atm-body { font-size: 12.5px; line-height: 1.5; color: var(--ink-soft, #4F6454); }
+            .atm-scope .atm-source { font-size: 10px; color: var(--ink-faint, #6C8072); margin-top: 3px; }
+            .atm-scope .atm-prov { font-size: 10.5px; color: var(--ink-soft, #4F6454);
+                border-top: 1px solid var(--rule, #CFE0C6);
                 padding-top: 8px; margin-top: 4px; line-height: 1.45; }
             .atm-scope .atm-deep { margin-top: 10px; width: auto; display: inline-block; background: var(--survey-wash, #E3EAEA);
-                color: var(--survey, #2B5A73); border: 1px solid var(--survey, #2B5A73); border-radius: 3px;
+                color: var(--survey, #2B6B45); border: 1px solid var(--survey, #2B6B45); border-radius: 3px;
                 padding: 6px 12px; font-size: 11px; font-weight: 700; cursor: pointer; }
-            .atm-scope .atm-deep:hover { background: var(--survey, #2B5A73); color: var(--paper, #F2EFE4); }
-            .atm-scope .atm-wire-item { border-top: 1px solid var(--rule, #D9D2BF);
+            .atm-scope .atm-deep:hover { background: var(--survey, #2B6B45); color: var(--paper, #F1F8EB); }
+            .atm-scope .atm-wire-item { border-top: 1px solid var(--rule, #CFE0C6);
                 padding: 7px 0 8px; margin-top: 6px; }
-            .atm-scope .atm-wire-head { font-size: 12.5px; line-height: 1.4; color: var(--ink, #232019); }
+            .atm-scope .atm-wire-head { font-size: 12.5px; line-height: 1.4; color: var(--ink, #1A2B1F); }
             .atm-scope .atm-wire-level { font-size: 9px; font-weight: 700; text-transform: uppercase;
-                letter-spacing: 1.1px; color: var(--survey, #2B5A73); margin-right: 4px; }
+                letter-spacing: 1.1px; color: var(--survey, #2B6B45); margin-right: 4px; }
             .atm-scope .atm-wire-headline { font-family: var(--serif, Georgia, serif); font-weight: 700; }
             .atm-scope .atm-wire-meta { font-family: var(--mono-data, Consolas, monospace);
-                font-size: 10.5px; color: var(--ink-faint, #8C8574); margin-top: 2px; }
+                font-size: 10.5px; color: var(--ink-faint, #6C8072); margin-top: 2px; }
             .atm-scope .atm-wire-detail { font-size: 12px; line-height: 1.45;
-                color: var(--ink-soft, #5B564A); margin-top: 3px; }
+                color: var(--ink-soft, #4F6454); margin-top: 3px; }
             .atm-scope .atm-story { margin-top: 5px; background: transparent;
-                color: var(--survey, #2B5A73); border: 1px solid var(--survey, #2B5A73);
+                color: var(--survey, #2B6B45); border: 1px solid var(--survey, #2B6B45);
                 border-radius: 3px; padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer; }
-            .atm-scope .atm-story:hover { background: var(--survey, #2B5A73); color: var(--paper, #F2EFE4); }
+            .atm-scope .atm-story:hover { background: var(--survey, #2B6B45); color: var(--paper, #F1F8EB); }
             .atm-scope .atm-answer-plain { margin-top: 12px; padding: 10px 13px;
                 font-family: var(--serif, Georgia, serif); font-size: 13px; line-height: 1.5;
-                color: var(--ink, #232019); background: var(--paper-raised, #FBF9F1);
-                border: 1px solid var(--rule, #D9D2BF); border-radius: 3px; }
+                color: var(--ink, #1A2B1F); background: var(--paper-raised, #F8FCF5);
+                border: 1px solid var(--rule, #CFE0C6); border-radius: 3px; }
             #atm-close { position: absolute; top: 8px; right: 10px; background: none; border: none;
-                color: var(--ink-faint, #8C8574); font-size: 15px; cursor: pointer; }
-            #atm-close:hover { color: var(--ink, #232019); }
+                color: var(--ink-faint, #6C8072); font-size: 15px; cursor: pointer; }
+            #atm-close:hover { color: var(--ink, #1A2B1F); }
         `;
         document.head.appendChild(style);
 
@@ -1231,7 +1817,7 @@ const AskTheMap = (function () {
      * The map is authoritative on presence and place: what is here, how many,
      * how far, in which direction. It cannot rank one measure against another,
      * establish a cause, or state its own limitations — those need the full
-     * investigation, and they belong on Insights where there is room to show
+     * investigation, and they belong on the finding page where there is room to show
      * the comparison, the sources and the caveats.
      */
     const ESCALATE_PATTERNS = [
@@ -1261,22 +1847,63 @@ const AskTheMap = (function () {
         return false;
     }
 
-    async function answer(text) {
-        const intent = parseIntent(text);
+    /**
+     * Two places, one answer: the same sections for each, interleaved so
+     * each topic reads side by side ("Wildfires · Canada", then
+     * "Wildfires · United States"). Each section keeps its own source line.
+     */
+    function mergeFindings(list) {
+        const first = list[0];
+        const merged = {
+            area: first.area,
+            areas: list.map(f => f.area),
+            radiusKm: first.radiusKm,
+            generated: first.generated,
+            sections: [],
+            worldwide: false,
+        };
+        const n = Math.max.apply(null, list.map(f => f.sections.length));
+        for (let k = 0; k < n; k++) {
+            for (const f of list) {
+                const s = f.sections[k];
+                if (s) merged.sections.push(Object.assign({}, s, { placeLabel: f.area.label }));
+            }
+        }
+        return merged;
+    }
+
+    let askSeq = 0;
+
+    /** opts.place answers for that exact spot instead of looking its name up again. */
+    async function answer(text, opts) {
+        const seq = ++askSeq;
+        let intent = parseIntent(text);
         // The wire read runs alongside the geocode; it never throws and
         // gives up after a few seconds in favour of the map source.
+        const pl = opts && opts.place;
+        const given = pl && isFinite(pl.lat) && isFinite(pl.lon)
+            ? { lat: pl.lat, lon: pl.lon, label: pl.label, fullName: pl.fullName || pl.label, radiusKm: DEFAULT_RADIUS_KM } : null;
         const wantsWire = intent.topics.some(k => WIRE_LISTING_TOPICS.includes(k));
-        const [area] = await Promise.all([
-            resolveArea(intent),
+        const [resolved] = await Promise.all([
+            given ? Promise.resolve({ areas: [given] }) : resolveAreas(intent),
             wantsWire ? ensureWire() : Promise.resolve(null),
         ]);
-        if (!area) return;
-        const findings = gatherFindings(intent, area);
+        // A newer question was asked while this one was being looked up.
+        if (seq !== askSeq) return;
+        const areas = (resolved && resolved.areas) || [];
+        if (!areas.length) return;
+        if (resolved.worldwide) intent = Object.assign({}, intent, { worldwide: true });
+        const gather = () => {
+            const list = areas.map(a => gatherFindings(intent, a));
+            return list.length === 1 ? list[0] : mergeFindings(list);
+        };
+        const findings = gather();
         activateLayers(findings);
         // Give the fly-to + hotspot recompute a beat, then re-gather so the
         // answer reflects what's actually on screen now.
         setTimeout(() => {
-            const fresh = gatherFindings(intent, area);
+            if (seq !== askSeq) return;
+            const fresh = gather();
             const panel = document.getElementById('atm-panel');
             const content = document.getElementById('atm-content');
             if (!panel || !content) return;
@@ -1300,7 +1927,13 @@ const AskTheMap = (function () {
             // Escalation: the map has said what it can. If the question needs
             // a ranking, a cause or a stated limitation, start the full
             // investigation now rather than making the reader find a button.
-            if (deep && atlasUp) {
+            if (deep && atlasUp && window.AtlasBridge.isBusy()) {
+                const note = document.createElement('div');
+                note.className = 'atm-escalate';
+                note.textContent = 'The deeper analysis is still working on your last question. Ask this one again when it has finished.';
+                content.appendChild(note);
+                if (deepBtn) deepBtn.remove();
+            } else if (deep && atlasUp) {
                 // One conversation, one place. The reader asked here, so the
                 // investigation reports back here — the right-hand tab keeps
                 // the full audit trail for anyone who wants to inspect it.
@@ -1353,8 +1986,10 @@ const AskTheMap = (function () {
             const panel = document.getElementById('atm-panel');
             if (!content || !e.detail) return;
             const live = document.getElementById('atm-live');
-            if (live) live.remove();
             const existing = document.getElementById('atm-answer');
+            // The panel has moved on to another question: this answer is not for it
+            if (!live && !existing) return;
+            if (live) live.remove();
             if (existing) {
                 // A line written while the run was paused for data gives way
                 // to the answer the resumed run produces; a final answer stays.
@@ -1386,6 +2021,8 @@ const AskTheMap = (function () {
             const card = document.createElement('div');
             card.className = 'atm-answer';
             card.id = 'atm-answer';
+            // an answer written while the run is paused for data gives way to the resumed run's answer
+            if (e.detail.paused) card.setAttribute('data-provisional', '1');
             card.innerHTML =
                 '<div class="atm-answer-kicker">The answer · from evidence only</div>' +
                 (e.detail.html || '');
@@ -1393,7 +2030,7 @@ const AskTheMap = (function () {
                 const jump = document.createElement('button');
                 jump.type = 'button';
                 jump.className = 'atm-jump';
-                jump.textContent = 'Read the full finding in Environmental News →';
+                jump.textContent = 'Read the full finding →';
                 jump.onclick = () => {
                     if (window.EcoLensBridge && window.EcoLensBridge.sendToFlutter) {
                         window.EcoLensBridge.sendToFlutter('atlasFinding',

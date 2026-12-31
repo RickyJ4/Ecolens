@@ -119,7 +119,7 @@ class AboutScreen extends StatelessWidget {
             Icons.memory,
             EcoPaper.survey,
             techStack: [
-              ("Google Gemini AI", "Agentic intelligence & analysis"),
+              ("NASA, ESA Copernicus, USGS Landsat", "Satellite, radar and elevation data"),
               ("Firebase", "Cloud infrastructure & real-time sync"),
               ("MapLibre + OpenStreetMap", "Open-source mapping & visualization"),
               ("Flutter", "Cross-platform framework"),

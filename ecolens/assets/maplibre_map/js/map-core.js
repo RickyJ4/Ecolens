@@ -19,6 +19,25 @@ const MapCore = (() => {
     /** View state storage key */
     const VIEW_STATE_KEY = 'ecolens_view_state';
 
+    /** Live feeds that are not answering right now, and what to call them */
+    const FEED_NAMES = { fires: 'NASA fire data', earthquakes: 'Earthquake data', floods: 'US flood alerts' };
+    const downFeeds = new Set();
+    document.addEventListener('ecolens:feed', (e) => {
+        if (!FEED_NAMES[e.detail.type]) return;
+        if (e.detail.ok) downFeeds.delete(e.detail.type); else downFeeds.add(e.detail.type);
+        let note = document.getElementById('feed-note');
+        if (!downFeeds.size) { if (note) note.remove(); return; }
+        if (!note) {
+            note = document.createElement('div');
+            note.id = 'feed-note';
+            note.setAttribute('role', 'status');
+            document.body.appendChild(note);
+        }
+        const names = [...downFeeds].map(t => FEED_NAMES[t]);
+        note.textContent = names.join(' and ') + (names.length > 1 ? ' are' : ' is') +
+            ' not answering right now, so the map may be missing some. Trying again.';
+    });
+
     /** Debounce timer for view change events */
     let viewChangeTimer = null;
 
@@ -30,6 +49,23 @@ const MapCore = (() => {
      * Initialize the MapLibre map with 3D terrain, sky, and all controls.
      * This is the main entry point called from index.html.
      */
+    /** Satellite pictures (Esri World Imagery) as a complete basemap. */
+    const satelliteStyle = () => ({
+        version: 8,
+        name: 'satellite',
+        sources: {
+            'satellite-tiles': {
+                type: 'raster',
+                tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+                tileSize: 256,
+                maxzoom: 18,
+                attribution: 'Imagery: Esri World Imagery',
+            },
+        },
+        layers: [{ id: 'satellite-layer', type: 'raster', source: 'satellite-tiles', paint: { 'raster-opacity': 1 } }],
+        glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+    });
+
     const init = async () => {
         console.log('[MapCore] Initializing MapLibre GL JS map...');
 
@@ -44,7 +80,11 @@ const MapCore = (() => {
             try {
                 style = await PaperBasemap.build();
             } catch (e) {
-                console.warn('[MapCore] Paper style build failed, using Liberty:', e.message);
+                // The street map comes from one service. Without it the live
+                // data still belongs on a map: satellite pictures come from
+                // another service, so open on those.
+                console.warn('[MapCore] Paper style build failed, using satellite pictures:', e.message);
+                style = satelliteStyle();
             }
         }
 
@@ -71,12 +111,18 @@ const MapCore = (() => {
         map = new maplibregl.Map({
             container: 'map',
             style,
-            center: (home && home.center) || [10, 25],
-            zoom: home ? 4.5 : 2.8,   // country scale vs global overview
-            pitch: 50,            // Isometric-style tilt for 3D city feel
+            // the reader's own part of the world first (see MapVoice.openHome);
+            // the whole world only when nothing says where they are
+            center: home ? home.center : [10, 22],
+            zoom: home ? 6 : Math.max(Math.log2(window.innerWidth / 512), Math.log2(window.innerHeight / 512)) + 0.12,
+            pitch: 0,
             bearing: 0,
             maxPitch: 85,
-            antialias: true,
+            // Phones: high-density screens drawn at 3x with antialiasing use
+            // several times the graphics memory, and the browser drops the
+            // map when it runs short. 2x and no antialiasing look the same there.
+            antialias: (window.devicePixelRatio || 1) < 2,
+            pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
             attributionControl: false,
             hash: false,
             // ?pdb=1 = compatibility capture mode for GPUs where MapCard's
@@ -86,15 +132,22 @@ const MapCore = (() => {
 
         // Expose globally for bridge and other modules
         window.ecoMap = map;
+        if (window.MapGuard) window.MapGuard.watch(map);
 
         // Set up map event handlers
-        map.on('load', onMapLoaded);
+        map.on('load', startOnce);
+        // 'load' waits for every tile, font and icon of the first view, so one
+        // request that never answers used to leave "Loading the live map" up
+        // for good. Once the style itself is in, that is enough to start.
+        map.once('style.load', () => setTimeout(startOnce, 8000));
+        setTimeout(() => { if (!started) showSlowNotice(); }, 15000);
         map.on('error', onMapError);
 
         // View change tracking (debounced)
         map.on('moveend', () => debounceViewChange());
         map.on('zoomend', () => debounceViewChange());
         map.on('pitchend', () => debounceViewChange());
+        map.on('moveend', syncTerrain);
         map.on('rotateend', () => debounceViewChange());
     };
 
@@ -145,7 +198,7 @@ const MapCore = (() => {
             source: 'graticule-source',
             maxzoom: 7,
             paint: {
-                'line-color': '#A89F8A',
+                'line-color': '#93AD8C',
                 'line-width': 0.6,
                 'line-opacity': [
                     'interpolate', ['linear'], ['zoom'],
@@ -155,6 +208,26 @@ const MapCore = (() => {
                 ],
             },
         }, getFirstSymbolLayerId());
+    };
+
+    let started = false;
+    const startOnce = () => {
+        if (started) return;
+        started = true;
+        onMapLoaded().catch(e => { console.error('[MapCore] start failed:', e); liftOverlay(); });
+    };
+    const liftOverlay = () => {
+        const o = document.getElementById('loading-overlay');
+        if (o) o.classList.add('hidden');
+    };
+    const showSlowNotice = () => {
+        const sub = document.querySelector('#loading-overlay .loading-subtext');
+        if (!sub || document.getElementById('loading-retry')) return;
+        sub.textContent = 'The map is taking longer than usual. Your connection or a map service may be slow.';
+        const b = document.createElement('button');
+        b.id = 'loading-retry'; b.type = 'button'; b.textContent = 'Try again';
+        b.addEventListener('click', () => location.reload());
+        sub.after(b);
     };
 
     const onMapLoaded = async () => {
@@ -179,6 +252,12 @@ const MapCore = (() => {
         // --- Add Navigation Controls ---
         addControls();
 
+        // --- The basemap picker: before any overlay, so it knows the basemap's own sources ---
+        if (window.Basemap) window.Basemap.init(map);
+        if (window.SpeciesView) window.SpeciesView.init(map);
+        if (window.QuakeDetail) window.QuakeDetail.init(map);
+        if (window.WorldHazards) window.WorldHazards.init(map);
+
         // --- Initialize Hazard Layers ---
         HazardLayers.init(map);
 
@@ -190,6 +269,20 @@ const MapCore = (() => {
         // --- Initialize Story Pins (the Places spine: investigations on the map) ---
         if (window.StoryPins) {
             window.StoryPins.init(map);
+        }
+
+        // --- Places in 3D: then / now / next scenes + place briefs ---
+        if (window.Scenes) {
+            try { window.Scenes.init(map); } catch (e) { console.warn('[MapCore] Scenes.init failed:', e); }
+        }
+        if (window.MapExtras) {
+            try { window.MapExtras.init(map); } catch (e) { console.warn('[MapCore] MapExtras.init failed:', e); }
+        }
+        if (window.ClimateOutlook) {
+            try { window.ClimateOutlook.initMap(map); } catch (e) { console.warn('[MapCore] ClimateOutlook.initMap failed:', e); }
+        }
+        if (window.TodayTour) {
+            try { window.TodayTour.init(map); } catch (e) { console.warn('[MapCore] TodayTour.init failed:', e); }
         }
 
         // --- Initialize Event Simulations ---
@@ -221,6 +314,14 @@ const MapCore = (() => {
             }
         });
 
+        // --- Show the map now; data streams in behind it ---
+        // The overlay used to wait for every feed (up to the 35 s fire
+        // timeout) before the reader saw anything. The chrome and the
+        // basemap are ready here, so lift it and let layers arrive.
+        try { if (window.ChromeShell) window.ChromeShell.init(); } catch (e) { console.warn('[MapCore] ChromeShell.init failed:', e); }
+        const earlyOverlay = document.getElementById('loading-overlay');
+        if (earlyOverlay) earlyOverlay.classList.add('hidden');
+
         // --- Load Initial Data ---
         await loadAllHazardData();
 
@@ -239,7 +340,7 @@ const MapCore = (() => {
                 console.warn('[MapCore] ' + name + '.init failed:', e);
             }
         };
-        ['ChromeShell', 'HistoryArchive', 'Permalink', 'MapCard', 'AskTheMap',
+        ['HistoryArchive', 'Permalink', 'MapCard', 'AskTheMap',
          'TimePlayback', 'SwipeCompare', 'AnomalyDesk', 'Bivariate', 'AtlasBridge',
          'MapAnnotations'].forEach(lateInit);
         const cmpBtn = document.getElementById('fires-compare-btn');
@@ -309,7 +410,7 @@ const MapCore = (() => {
     };
     const terrariumProbe = fetch(
         'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/2/1/1.png',
-        { mode: 'cors' }
+        { mode: 'cors', signal: AbortSignal.timeout(4000) }
     ).then(r => r.ok).catch(() => false);
 
     const addTerrainSource = async () => {
@@ -321,14 +422,26 @@ const MapCore = (() => {
             console.log('[MapCore] Terrain DEM: ' + (useTerrarium ? 'AWS Terrarium (global z15)' : 'demo tiles (fallback)'));
         }
 
-        // Enable terrain with exaggeration
-        map.setTerrain({
-            source: 'terrain-source',
-            exaggeration: TERRAIN_EXAGGERATION
-        });
+        syncTerrain();
+    };
 
-        terrainEnabled = true;
-        console.log('[MapCore] 3D terrain enabled (exaggeration: ' + TERRAIN_EXAGGERATION + ')');
+    /**
+     * Raised terrain is drawn only when it can be seen: the reader wants it,
+     * the map is tilted, and it is close enough for relief to show. While it
+     * is on, every pointer move makes the browser read the picture back from
+     * the graphics card, which froze the page for seconds at a time on a flat
+     * map that looked the same without it. Hillshade stays on either way.
+     */
+    const syncTerrain = () => {
+        if (!map || !map.getSource('terrain-source')) return;
+        // a scene or simulation that set its own terrain keeps it
+        if (document.body.classList.contains('in-scene')) return;
+        const now = map.getTerrain();
+        if (now && now.source !== 'terrain-source') return;
+        const pitch = map.getPitch(), zoom = map.getZoom();
+        const want = terrainEnabled && pitch >= 15 && zoom >= 6;
+        if (want && !now) map.setTerrain({ source: 'terrain-source', exaggeration: TERRAIN_EXAGGERATION });
+        else if (!want && now) map.setTerrain(null);
     };
 
     /**
@@ -336,15 +449,12 @@ const MapCore = (() => {
      * @returns {boolean} New terrain state
      */
     const toggleTerrain = () => {
-        if (terrainEnabled) {
-            map.setTerrain(null);
-            terrainEnabled = false;
+        terrainEnabled = !terrainEnabled;
+        // Asking for 3D on a flat map tilts it, so there is something to see
+        if (terrainEnabled && (map.getPitch() < 15 || map.getZoom() < 6)) {
+            map.easeTo({ pitch: 55, zoom: Math.max(map.getZoom(), 8), duration: 900 });
         } else {
-            map.setTerrain({
-                source: 'terrain-source',
-                exaggeration: TERRAIN_EXAGGERATION
-            });
-            terrainEnabled = true;
+            syncTerrain();
         }
         console.log(`[MapCore] Terrain ${terrainEnabled ? 'enabled' : 'disabled'}`);
         return terrainEnabled;
@@ -355,34 +465,25 @@ const MapCore = (() => {
     // ==========================================================
 
     /**
-     * Add a sky/atmosphere layer for realistic 3D appearance.
+     * Sky and horizon haze for tilted 3D views. MapLibre 5 sets the sky
+     * on the style (map.setSky), not as a layer: the old Mapbox-style
+     * `type: 'sky'` layer failed validation on every load and never drew.
      */
     const addSkyLayer = () => {
-        if (map.getLayer('sky-layer')) return;
-
-        map.addLayer({
-            id: 'sky-layer',
-            type: 'sky',
-            paint: {
-                'sky-type': 'atmosphere',
-                'sky-atmosphere-sun': [210.0, 55.0],       // afternoon sun — warm directional light
-                'sky-atmosphere-sun-intensity': 6,
-                // Atmosphere in the paper palette — a pale survey-blue wash
-                // with a warm paper halo, not a video-game blue sky
-                'sky-atmosphere-color': 'rgba(176, 196, 202, 0.65)',
-                'sky-atmosphere-halo-color': 'rgba(242, 239, 228, 0.55)',
-                'sky-gradient-center': [0, 0],
-                'sky-gradient-radius': 90,
-                'sky-opacity': [
-                    'interpolate', ['linear'], ['zoom'],
-                    0, 1,
-                    12, 0.6,
-                    22, 0.1
-                ]
-            }
-        });
-
-        console.log('[MapCore] Sky/atmosphere layer added');
+        if (!map.setSky) return;
+        try {
+            map.setSky({
+                'sky-color': '#9CC3E6',
+                'horizon-color': '#E4EEF7',
+                'fog-color': '#F1F5F9',
+                'sky-horizon-blend': 0.6,
+                'horizon-fog-blend': 0.7,
+                'fog-ground-blend': 0.25,
+                'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 10, 1, 12, 0],
+            });
+        } catch (e) {
+            console.warn('[MapCore] setSky failed:', e.message);
+        }
     };
 
     // ==========================================================
@@ -410,10 +511,14 @@ const MapCore = (() => {
         }
 
         const labelLayerId = getFirstSymbolLayerIdFrom(style);
+        if (map.getLayer('3d-buildings')) return;
 
-        // ── Main 3D buildings layer ──
-        // Color cycles through 8 tones every 1m of height, creating
-        // natural variety even among similar-height buildings.
+        // ── 3D buildings: quiet architectural-model massing ──
+        // Neutral cool greys that step slightly darker with height, so a
+        // skyline reads as form without competing with hazard colour.
+        // (The old 30-stop sandstone/brick cycle fought the data, and its
+        // fill-extrusion-base used ['zoom'] inside a 'case', which MapLibre
+        // rejects — the layer failed validation and never drew.)
         map.addLayer({
             id: '3d-buildings',
             source: vectorSource,
@@ -423,45 +528,12 @@ const MapCore = (() => {
             filter: ['!=', ['get', 'hide_3d'], true],
             paint: {
                 'fill-extrusion-color': [
-                    'case',
-                    ['has', 'colour'], ['get', 'colour'],
-                    // Fine-grained height steps — cycles palette every ~8m
-                    ['step',
-                        ['coalesce', ['get', 'render_height'], 5],
-                        '#F0E8DA',     // 0: warm white
-                        1, '#E2D4B8',  // 1: light sand
-                        2, '#D4BFA0',  // 2: sandstone
-                        3, '#C9A882',  // 3: tan
-                        4, '#C4956A',  // 4: terracotta
-                        5, '#B87A5A',  // 5: warm brick
-                        6, '#A86050',  // 6: brick red
-                        7, '#BCC8B0',  // 7: sage green
-                        8, '#E8DDD0',  // 8: cream (restart warm)
-                        9, '#DDD0B8',  // 9: light sandstone
-                        10, '#D0C0A0', // 10: golden sand
-                        11, '#C09570', // 11: copper
-                        12, '#B08060', // 12: clay
-                        13, '#A8B8A0', // 13: olive
-                        14, '#D0C8C0', // 14: light concrete
-                        15, '#C0B8B0', // 15: warm gray
-                        16, '#F2EDE4', // 16: white (restart)
-                        17, '#E0D0B8', // 17: buff
-                        18, '#D8C098', // 18: wheat
-                        19, '#C8A878', // 19: amber
-                        20, '#B89068', // 20: sienna
-                        22, '#C8C0B8', // 22: concrete
-                        24, '#B8B0A8', // 24: warm concrete
-                        26, '#A8B0B8', // 26: cool concrete
-                        28, '#98A8B0', // 28: steel-concrete
-                        30, '#B0B8C0', // 30: blue-gray
-                        35, '#A0A8B8', // 35: steel
-                        40, '#98A0B0', // 40: steel blue
-                        50, '#8898A8', // 50: dark steel
-                        60, '#7888A0', // 60: blue glass
-                        80, '#6878A0', // 80: deep glass
-                        100, '#5868A0',// 100: tower glass
-                        150, '#4858A0' // 150+: dark tower
-                    ]
+                    'interpolate', ['linear'],
+                    ['coalesce', ['get', 'render_height'], 5],
+                    0, '#F4F6F9',
+                    20, '#E3E8EF',
+                    60, '#CDD5E0',
+                    150, '#B4BFCE',
                 ],
                 'fill-extrusion-height': [
                     'interpolate', ['linear'], ['zoom'],
@@ -469,34 +541,18 @@ const MapCore = (() => {
                     14, ['coalesce', ['get', 'render_height'], 5]
                 ],
                 'fill-extrusion-base': [
-                    'case',
-                    ['>=', ['zoom'], 15],
-                    ['coalesce', ['get', 'render_min_height'], 0],
-                    0
+                    'interpolate', ['linear'], ['zoom'],
+                    13, 0,
+                    14, ['coalesce', ['get', 'render_min_height'], 0]
                 ],
                 'fill-extrusion-opacity': [
                     'interpolate', ['linear'], ['zoom'],
-                    13, 0.3,
-                    14, 0.85,
-                    15, 0.95,
-                    17, 1.0
+                    13, 0.0,
+                    14, 0.9,
                 ],
                 'fill-extrusion-vertical-gradient': true
             }
         }, labelLayerId);
-
-        console.log('[MapCore] 3D buildings added with varied city colors');
-
-        // Debug: log building properties on first render to verify data
-        map.once('idle', () => {
-            const features = map.queryRenderedFeatures({ layers: ['3d-buildings'] });
-            if (features.length > 0) {
-                console.log('[MapCore] Building sample props:', JSON.stringify(features[0].properties));
-                console.log('[MapCore] Total visible buildings:', features.length);
-            } else {
-                console.warn('[MapCore] No 3d-buildings features rendered — check source/zoom');
-            }
-        });
     }
 
     /** Helper: find first symbol layer from a style object */
@@ -520,24 +576,23 @@ const MapCore = (() => {
     const addHillshadeLayer = () => {
         if (map.getLayer('hillshade-layer')) return;
 
-        // Use the terrain DEM source for hillshade too
-        // Relief in the paper palette: warm ink shadows, page-white light —
-        // an engraved plate, not a blue-gray web overlay.
+        // Use the terrain DEM source for hillshade too. Cool slate shadows
+        // and white light: relief that reads clearly under hazard colour.
         map.addLayer({
             id: 'hillshade-layer',
             type: 'hillshade',
             source: 'terrain-source',
             paint: {
-                'hillshade-illumination-direction': 335,
+                'hillshade-illumination-direction': 315,
                 'hillshade-exaggeration': [
                     'interpolate', ['linear'], ['zoom'],
-                    3, 0.30,
-                    8, 0.45,
-                    13, 0.25,
+                    3, 0.35,
+                    8, 0.5,
+                    13, 0.3,
                 ],
-                'hillshade-shadow-color': 'rgba(87, 80, 63, 0.55)',
-                'hillshade-highlight-color': 'rgba(251, 249, 241, 0.55)',
-                'hillshade-accent-color': 'rgba(35, 32, 25, 0.12)'
+                'hillshade-shadow-color': 'rgba(38, 56, 82, 0.42)',
+                'hillshade-highlight-color': 'rgba(255, 255, 255, 0.55)',
+                'hillshade-accent-color': 'rgba(26, 43, 31, 0.10)'
             }
         }, getFirstSymbolLayerId()); // Insert below labels
     };
@@ -656,8 +711,9 @@ const MapCore = (() => {
         try {
             const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1`;
             const response = await fetch(url, {
-                headers: { 'Accept': 'application/json' }
+                headers: { 'Accept': 'application/json' }, signal: AbortSignal.timeout(10000)
             });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
             const results = await response.json();
 
             return results.map(r => ({
@@ -675,7 +731,8 @@ const MapCore = (() => {
             }));
         } catch (err) {
             console.warn('[MapCore] Geocode error:', err.message);
-            return [];
+            // an empty list that can be told apart from "no such place"
+            return Object.assign([], { failed: true });
         }
     };
 
@@ -685,6 +742,8 @@ const MapCore = (() => {
      */
     const flyToResult = (result) => {
         if (!map || !result) return;
+        // only ever called for a place the reader picked: the start-up screen must not fly away from it
+        window.__ecolensChose = Date.now();
 
         if (result.bbox) {
             map.fitBounds(
@@ -722,6 +781,14 @@ const MapCore = (() => {
             satellite: null // Handled separately
         };
 
+        // Always replace the whole style. When MapLibre can patch the old style
+        // into the new one it never fires 'style.load', so the rebuild below
+        // never ran and every data layer was gone until a reload.
+        const FULL_RELOAD = { diff: false };
+
+        // The comparison curtain belongs to the style it was drawn on
+        if (window.SwipeCompare && window.SwipeCompare.isActive()) window.SwipeCompare.stop();
+
         // Save current data from all hazard sources
         const savedData = {};
         Object.entries(HazardLayers.LAYER_DEFS).forEach(([type, def]) => {
@@ -743,42 +810,17 @@ const MapCore = (() => {
             // "liberty" is the EcoLens Paper style (Liberty re-toned);
             // fall back to stock Liberty only if the build fails.
             try {
-                map.setStyle(await PaperBasemap.build());
+                map.setStyle(await PaperBasemap.build(), FULL_RELOAD);
             } catch (e) {
-                map.setStyle(styleUrls.liberty);
+                map.setStyle(styleUrls.liberty, FULL_RELOAD);
             }
         } else if (styleName === 'satellite') {
-            // Build a satellite-like style using ESRI World Imagery
-            const satStyle = {
-                version: 8,
-                name: 'satellite',
-                sources: {
-                    'satellite-tiles': {
-                        type: 'raster',
-                        tiles: [
-                            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-                        ],
-                        tileSize: 256,
-                        maxzoom: 18
-                    }
-                },
-                layers: [
-                    {
-                        id: 'satellite-layer',
-                        type: 'raster',
-                        source: 'satellite-tiles',
-                        paint: {
-                            'raster-opacity': 1
-                        }
-                    }
-                ],
-                glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf'
-            };
-            map.setStyle(satStyle);
+            const satStyle = satelliteStyle();
+            map.setStyle(satStyle, FULL_RELOAD);
         } else {
             const url = styleUrls[styleName];
             if (url) {
-                map.setStyle(url);
+                map.setStyle(url, FULL_RELOAD);
             }
         }
 
@@ -786,6 +828,18 @@ const MapCore = (() => {
         map.once('style.load', async () => {
             // Restore camera
             map.jumpTo(camera);
+
+            // Stock OpenFreeMap styles stack the local script under the
+            // Latin name; keep one language, as the EcoLens Light style does.
+            (map.getStyle().layers || []).forEach(l => {
+                const tf = l.type === 'symbol' && l.layout && l.layout['text-field'];
+                if (tf && JSON.stringify(tf).includes('name:nonlatin')) {
+                    try {
+                        map.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:en'],
+                            ['get', 'name_en'], ['get', 'name:latin'], ['get', 'name']]);
+                    } catch (e) { /* layer gone */ }
+                }
+            });
 
             // Re-assert globe + graticule (style swaps reset both)
             applyGlobe();
@@ -906,6 +960,11 @@ const MapCore = (() => {
                 update: (data) => HazardLayers.updateSource('fires', data)
             },
             {
+                name: 'fireperimeters',
+                fetch: () => DataFetchers.fetchFirePerimeters(),
+                update: (data) => HazardLayers.updateSource('fireperimeters', data)
+            },
+            {
                 name: 'floods',
                 fetch: () => DataFetchers.fetchFloodAlerts(),
                 update: (data) => HazardLayers.updateSource('floods', data)
@@ -916,11 +975,6 @@ const MapCore = (() => {
                 update: (data) => HazardLayers.updateSource('drought', data)
             },
             {
-                name: 'glaciers',
-                fetch: () => DataFetchers.fetchGlacierData(),
-                update: (data) => HazardLayers.updateSource('glaciers', data)
-            },
-            {
                 name: 'watershed',
                 fetch: () => DataFetchers.fetchWatershedData(),
                 update: (data) => HazardLayers.updateSource('watershed', data)
@@ -929,11 +983,6 @@ const MapCore = (() => {
                 name: 'earthquakes',
                 fetch: () => DataFetchers.fetchEarthquakes(),
                 update: (data) => HazardLayers.updateSource('earthquakes', data)
-            },
-            {
-                name: 'airquality',
-                fetch: () => DataFetchers.fetchAirQuality(),
-                update: (data) => HazardLayers.updateSource('airquality', data)
             },
             {
                 name: 'volcanoes',
@@ -951,6 +1000,20 @@ const MapCore = (() => {
             new Promise((_, reject) => setTimeout(
                 () => reject(new Error(`${label} timeout after ${ms}ms`)), ms)),
         ]);
+
+        // Default visibility BEFORE the data arrives: the map is shown
+        // while feeds stream in, so layers must not flash on and then off.
+        const applyDefaults = () => {
+            const defaultVisible = ['fires', 'hotspots', 'earthquakes', 'fireperimeters'];
+            ['fires', 'fireperimeters', 'hotspots', 'bivariate', 'floods', 'drought', 'glaciers', 'ndvi',
+             'earthquakes', 'airquality', 'volcanoes', 'watershed', 'risk'].forEach(l => {
+                const on = defaultVisible.includes(l);
+                HazardLayers.setLayerVisibility(l, on);
+                const cb = document.getElementById(`toggle-${l}`);
+                if (cb) cb.checked = on;
+            });
+        };
+        applyDefaults();
 
         const results = await Promise.allSettled(
             loadTasks.map(async (task) => {
@@ -970,6 +1033,7 @@ const MapCore = (() => {
                     return { name: task.name, count: featureCount };
                 } catch (err) {
                     console.warn(`[MapCore] Failed to load ${task.name}:`, err.message);
+                    HazardLayers.updateSource(task.name, { metadata: { failed: true } });
                     return { name: task.name, count: 0, error: err.message };
                 }
             })
@@ -978,18 +1042,17 @@ const MapCore = (() => {
         // Apply default layer visibility — significance ships on by default:
         // at world zoom the first thing a visitor reads is which clusters
         // MEAN something, not just where every detection is.
+        // Defaults were applied before the feeds started (applyDefaults);
+        // re-applying here would undo anything the reader switched while
+        // the data was still arriving.
         const defaultVisible = ['fires', 'hotspots', 'earthquakes'];
-        const allHazardLayers = ['fires', 'hotspots', 'bivariate', 'floods', 'drought', 'glaciers', 'ndvi', 'earthquakes', 'airquality', 'volcanoes', 'watershed', 'risk'];
-        allHazardLayers.forEach(l => {
-            const on = defaultVisible.includes(l);
-            HazardLayers.setLayerVisibility(l, on);
-            const cb = document.getElementById(`toggle-${l}`);
-            if (cb) cb.checked = on;
-        });
 
         // Generate composite risk surface (data only — layer stays hidden)
-        const riskData = DataFetchers.generateRiskSurface(allData);
-        HazardLayers.updateSource('risk', riskData);
+        // built when the layer is first shown, not on every load
+        if (HazardLayers.setLazySource) HazardLayers.setLazySource('glaciers', () => DataFetchers.fetchGlacierData()); // 6 MB of outlines
+        if (HazardLayers.setLazySource) HazardLayers.setLazySource('airquality', () => DataFetchers.fetchAirQuality());
+        if (HazardLayers.setLazySource) HazardLayers.setLazySource('risk', () => DataFetchers.generateRiskSurface(allData));
+        else HazardLayers.updateSource('risk', DataFetchers.generateRiskSurface(allData));
         HazardLayers.setLayerVisibility('risk', false);
 
         // Ensure the visible hazard layers render ON TOP of the basemap.
@@ -1031,12 +1094,32 @@ const MapCore = (() => {
      * Set up auto-refresh intervals for time-sensitive data.
      */
     const setupAutoRefresh = () => {
+        // Earthquakes: refresh every 5 minutes
+        DataFetchers.startAutoRefresh('earthquakes', DataFetchers.fetchEarthquakes, 5 * 60 * 1000,
+            (data) => HazardLayers.updateSource('earthquakes', data));
+
+        // A feed that did not answer is asked again after 45 s, not 5 minutes
+        const again = {
+            fires: DataFetchers.fetchActiveFires, earthquakes: DataFetchers.fetchEarthquakes, floods: DataFetchers.fetchFloodAlerts,
+        };
+        const waiting = {};
+        const retry = (type) => {
+            if (!again[type] || waiting[type]) return;
+            waiting[type] = setTimeout(async () => {
+                waiting[type] = null;
+                if (type === 'fires' && window.EcoLensHistoryMode) return;
+                try { HazardLayers.updateSource(type, await again[type]()); } catch (e) { retry(type); }
+            }, 45000);
+        };
+        document.addEventListener('ecolens:feed', (e) => { if (!e.detail.ok) retry(e.detail.type); });
+        [...downFeeds].forEach(retry);
+
         // Fire data: refresh every 5 minutes
         DataFetchers.startAutoRefresh('fires', DataFetchers.fetchActiveFires, 5 * 60 * 1000, (data) => {
             if (window.EcoLensHistoryMode) return; // playback owns fires-source
             HazardLayers.updateSource('fires', data);
             // Check for new high-priority fires
-            const highPriority = data.features.filter(f =>
+            const highPriority = (data.features || []).filter(f =>
                 f.properties.confidence === 'high' && f.properties.frp > 100
             );
             if (highPriority.length > 0 && window.EcoLensBridge) {
@@ -1308,6 +1391,7 @@ function showSimTypeSelector() {
 // ==========================================================
 
 let areaIntelMode = false;
+let areaIntelClick = null;
 
 function toggleAreaIntelMode() {
     areaIntelMode = !areaIntelMode;
@@ -1316,8 +1400,10 @@ function toggleAreaIntelMode() {
     if (btn) btn.style.borderColor = areaIntelMode ? '#4CAF50' : 'rgba(255,255,255,0.1)';
     if (map) map.getCanvas().style.cursor = areaIntelMode ? 'crosshair' : '';
 
+    if (map && areaIntelClick) { map.off('click', areaIntelClick); areaIntelClick = null; }
     if (areaIntelMode && map) {
-        map.once('click', (e) => {
+        map.once('click', areaIntelClick = (e) => {
+            areaIntelClick = null;
             FocusArea.analyzePoint(e.lngLat);
             areaIntelMode = false;
             if (btn) btn.style.borderColor = 'rgba(255,255,255,0.1)';

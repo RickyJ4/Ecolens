@@ -30,23 +30,23 @@ const SwipeCompare = (function () {
             #swipe-bar { position: fixed; inset: 0; z-index: 205; pointer-events: none; display: none; }
             #swipe-bar.active { display: block; }
             #swipe-divider { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px;
-                background: var(--ink, #232019); pointer-events: auto; cursor: ew-resize;
+                background: var(--ink, #1A2B1F); pointer-events: auto; cursor: ew-resize;
                 box-shadow: 0 0 10px rgba(35,32,25,0.4); }
             #swipe-divider::after { content: '⇔'; position: absolute; top: 50%; left: 50%;
                 transform: translate(-50%,-50%); width: 32px; height: 32px; border-radius: 50%;
-                background: var(--paper, #F2EFE4); color: var(--ink, #232019); display: flex; align-items: center;
-                justify-content: center; font-size: 14px; border: 1px solid var(--ink, #232019); }
+                background: var(--paper, #F1F8EB); color: var(--ink, #1A2B1F); display: flex; align-items: center;
+                justify-content: center; font-size: 14px; border: 1px solid var(--ink, #1A2B1F); }
             .swipe-label { position: absolute; top: 84px; padding: 4px 10px; border-radius: 2px;
-                background: var(--paper, #F2EFE4); color: var(--ink, #232019); font-size: 10.5px; font-weight: 700;
-                border: 1px solid var(--ink, #232019);
+                background: var(--paper, #F1F8EB); color: var(--ink, #1A2B1F); font-size: 10.5px; font-weight: 700;
+                border: 1px solid var(--ink, #1A2B1F);
                 font-family: system-ui, sans-serif; pointer-events: none; }
             #swipe-label-a { left: 20px; }
             #swipe-label-b { right: 20px; }
             #swipe-exit { position: absolute; bottom: 110px; left: 50%; transform: translateX(-50%);
-                pointer-events: auto; background: var(--paper, #F2EFE4); color: var(--ink, #232019);
-                border: 1px solid var(--ink, #232019); border-radius: 3px; padding: 7px 16px;
+                pointer-events: auto; background: var(--paper, #F1F8EB); color: var(--ink, #1A2B1F);
+                border: 1px solid var(--ink, #1A2B1F); border-radius: 3px; padding: 7px 16px;
                 font-size: 12px; cursor: pointer; font-family: system-ui, sans-serif; }
-            #swipe-exit:hover { background: var(--ink, #232019); color: var(--paper, #F2EFE4); }
+            #swipe-exit:hover { background: var(--ink, #1A2B1F); color: var(--paper, #F1F8EB); }
         `;
         document.head.appendChild(style);
 

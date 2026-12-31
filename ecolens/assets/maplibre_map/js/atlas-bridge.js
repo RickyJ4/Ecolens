@@ -548,6 +548,8 @@ const AtlasBridge = (function () {
         } catch (e) {
             setStatus('');
             card('<b>Atlas could not run this.</b><span>' + esc(e.message) + '</span>', 'gap');
+            // the panel the question was asked in is still showing its spinner
+            window.dispatchEvent(new CustomEvent('ecolens-atlas-answer', { detail: { hasSubstance: false, failed: true } }));
         } finally {
             busy = false;
         }
@@ -986,6 +988,82 @@ const AtlasBridge = (function () {
     }
 
     /**
+     * The engine's own answer. A run that ranked places, measured a share or
+     * stopped at a named data gap has already said what it found, how, and
+     * from which datasets. The bridge used to drop all of that and report
+     * "no measurable relationships", because it only counted correlations.
+     * Everything here is copied from the run's result: nothing is added or
+     * filled in. Returns { html, paused } or null when the run has neither.
+     */
+    function engineAnswer(result) {
+        if (!result) return null;
+        const m = result.manifest || {}, gap = result.data_gap, t = result.evidence_table;
+        const link = (u, text) => /^https?:\/\//i.test(u || '')
+            ? '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(text) + '</a>' : esc(text);
+        const words = (k) => String(k || '').replace(/_/g, ' ').trim();
+        const list = (a) => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+        const paras = (s) => String(s || '').split(/\.\s+(?=[A-Z])/).map(x => x.trim()).filter(Boolean)
+            .map(x => '<p>' + esc(/[.!?]$/.test(x) ? x : x + '.') + '</p>').join('');
+        const limits = (a) => !a || !a.length ? '' : '<details class="atlas-more"><summary>What this cannot tell you (' +
+            a.length + ')</summary><ul>' + a.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></details>';
+
+        if (gap || result.status === 'needs_data') {
+            const g = gap || {}, s = g.search_summary || {};
+            const need = (g.requirements || []).map(r => r && (r.name || r.id)).filter(Boolean);
+            const why = (g.failures || []).filter(x => typeof x === 'string').slice(0, 4);
+            return { paused: true, html:
+                '<p><b>Not answered yet.</b> ' + (need.length
+                    ? 'No usable public dataset was found for <b>' + esc(list(need)) +
+                      '</b>, and the question cannot be answered without it.'
+                    : esc(g.message || result.completion_message || 'A needed dataset is missing.')) + '</p>' +
+                (s.attempts != null ? '<p>What was tried: ' + Number(s.attempts).toLocaleString() + ' searches' +
+                    ((s.connectors || []).length ? ' across ' + esc(list(s.connectors)) : '') + '. ' +
+                    Number(s.metadata_candidates || 0).toLocaleString() + ' datasets matched by description, ' +
+                    Number(s.candidates_inspected || 0).toLocaleString() + ' were opened and ' +
+                    Number(s.candidates_accepted || 0).toLocaleString() + ' passed the checks.</p>' : '') +
+                (why.length ? '<details class="atlas-more"><summary>Why the opened datasets were turned down</summary><ul>' +
+                    why.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></details>' : '') +
+                (need.length ? '<p><b>What would answer it:</b> a layer of ' + esc(list(need)) +
+                    ((g.accepted_formats || []).length ? ' (' + esc(g.accepted_formats.join(', ')) + ')' : '') +
+                    ', attached to this investigation.</p>' : '') };
+        }
+
+        const rows = t && Array.isArray(t.rows) ? t.rows : [];
+        const sources = Array.isArray(m.sources) ? m.sources : [];
+        if (!rows.length && !sources.length) return null;
+
+        // The ranked evidence, highest first, exactly as the engine measured it.
+        let table = '';
+        const fields = (t && Array.isArray(t.fields) && t.fields.length) ? t.fields : (rows[0] ? Object.keys(rows[0]) : []);
+        const num = fields.find(f => rows.some(r => typeof r[f] === 'number'));
+        const name = fields.find(f => rows.some(r => typeof r[f] === 'string'));
+        if (num && name) {
+            const sorted = rows.filter(r => typeof r[num] === 'number' && isFinite(r[num])).sort((a, b) => b[num] - a[num]);
+            const share = /fraction|share|ratio/i.test(num) && sorted.every(r => r[num] >= 0 && r[num] <= 1);
+            const fmt = (v) => share ? (v * 100).toFixed(1) + '%' : v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+            const row = (r) => '<div class="atlas-answer-row"><span>' + esc(r[name]) + '</span><b>' + fmt(r[num]) + '</b></div>';
+            const top = sorted.slice(0, 5), low = sorted.length > 8 ? sorted.slice(-3) : sorted.slice(5);
+            const title = String((t && t.title) || words(num)).replace(/\s+evidence$/i, '');
+            table = '<p><b>' + esc(title) + '</b>' + (share ? ' As a share of each area. ' : ' ') +
+                'Highest ' + top.length + ' of the ' + sorted.length + ' areas measured:</p>' + top.map(row).join('') +
+                (low.length ? '<p>' + (sorted.length > 8 ? 'Lowest ' + low.length + ':' : 'The rest:') + '</p>' + low.map(row).join('') : '');
+        }
+
+        const used = (s) => Array.isArray(s.evidence_roles) && s.evidence_roles.length > 0;
+        const src = sources.slice().sort((a, b) => used(b) - used(a)).map(s => '<li>' + link(s.url, s.name || 'unnamed source') + ' · ' +
+            [used(s) ? 'used for ' + list(s.evidence_roles.map(words)) : 'not used for any measure in this answer',
+                s.measurement_mode, typeof s.feature_count === 'number' ? s.feature_count.toLocaleString() + (s.feature_count === 1 ? ' feature' : ' features') : '',
+                s.license_status ? 'licence: ' + s.license_status : '', s.retrieved_at ? 'read ' + String(s.retrieved_at).slice(0, 10) : '']
+                .filter(Boolean).map(esc).join(' · ') + '</li>').join('');
+
+        return { paused: false, html:
+            paras(result.completion_message) + table +
+            (m.method ? '<p><b>How it was measured.</b> ' + esc(m.method) + '</p>' : '') +
+            (src ? '<p><b>Datasets behind it</b></p><ul class="atlas-src">' + src + '</ul>' : '') +
+            limits(m.limitations) };
+    }
+
+    /**
      * THE ANSWER — a plain-language verdict at the top of the cards.
      * Composed only from numbers the run actually produced (the derived
      * area summary + result statistics) plus honest statements of what
@@ -1026,6 +1104,8 @@ const AtlasBridge = (function () {
         const paused = !!result.data_gap || result.status === 'needs_data';
         const failed = result.status === 'failed';
         const emptyRun = !finding && runTally.correlations === 0 && runTally.leads === 0;
+        let engine = null;
+        try { engine = engineAnswer(result); } catch (e) { console.warn('[AtlasBridge] engine answer:', e.message); }
 
         let verdict;
         let substantive = false; // a verdict built from evidence, not the template
@@ -1100,7 +1180,13 @@ const AtlasBridge = (function () {
                 '<p style="opacity:0.7;">Source: BC Wildfire Service per-fire investigations ' +
                 '(live feature service). The satellite detections show where these burn; the ' +
                 'investigations say why they started.</p>';
-        } else if (causal) {
+        } else if (engine && !(causal && /fire|burn/i.test(q))) {
+            // The run measured something, or named exactly what is missing:
+            // its own words, table, method and sources are the answer.
+            substantive = true;
+            verdict = engine.html;
+        } else if (causal && /fire|burn/i.test(q)) {
+            // (this wording is about fire detections, so it is kept for fire questions only)
             substantive = true; // a stated limitation is an answer, not a template
             verdict =
                 '<p>The attached observations show <b>where and how intensely</b> fires are ' +
@@ -1141,6 +1227,7 @@ const AtlasBridge = (function () {
         // correlations and zero leads — the mirror then shows one honest
         // line instead of a template card.
         const hasSubstance = !emptyRun || substantive;
+        div.dataset.engine = engine && verdict === engine.html ? '1' : '';
         window.dispatchEvent(new CustomEvent('ecolens-atlas-answer', {
             detail: {
                 html: verdict + countRows,
@@ -1343,7 +1430,7 @@ const AtlasBridge = (function () {
         const btn = document.createElement('button');
         btn.className = 'atlas-jump';
         btn.type = 'button';
-        btn.textContent = 'Read the full finding in Environmental News →';
+        btn.textContent = 'Read the full finding →';
         btn.onclick = () => {
             if (window.EcoLensBridge && window.EcoLensBridge.sendToFlutter) {
                 window.EcoLensBridge.sendToFlutter('atlasFinding',
@@ -1363,8 +1450,13 @@ const AtlasBridge = (function () {
         if (escalated) offerInsightsJump();
         const trace = (result.downloads || []).find(d => /agent run trace/i.test(d.name || ''));
         const gpkg = (result.downloads || []).find(d => /\.gpkg/i.test(d.url || ''));
-        card('<b>' + esc(result.completion_message || 'Analysis complete.') + '</b>' +
+        const manifest = (result.downloads || []).find(d => /manifest\.json/i.test(d.url || ''));
+        // the answer card already carries the engine's own words: do not print them twice
+        const shown = document.querySelector('.atlas-card-answer[data-engine="1"]');
+        const paused = !!result.data_gap || result.status === 'needs_data';
+        card('<b>' + esc(shown ? (paused ? 'Paused at a data gap.' : 'Analysis complete.') : (result.completion_message || 'Analysis complete.')) + '</b>' +
             '<span class="atlas-downloads">' +
+            (manifest ? '<a href="' + esc(base() + manifest.url) + '" target="_blank" rel="noopener">Sources and method (manifest)</a> ' : '') +
             (trace ? '<a href="' + esc(base() + trace.url) + '" target="_blank" rel="noopener">Audit trail</a>' : '') +
             (gpkg ? ' <a href="' + esc(base() + gpkg.url) + '" target="_blank" rel="noopener">GeoPackage</a>' : '') +
             '</span>', 'done');
@@ -1402,9 +1494,9 @@ const AtlasBridge = (function () {
         // Version banner: if you can't see this row in the feed, the
         // browser is running a stale bridge — hard-refresh.
         const feed = el('atlas-feed');
-        if (feed && !feed.textContent.includes('bridge g27')) {
+        if (feed && !feed.textContent.includes('bridge g28')) {
             feedRow({ worker: 'EcoLens Bridge', phase: 'Ready',
-                message: 'bridge g27 · evidence feeder + boundary + satellite/fire-record join active · engine: ' + base() });
+                message: 'bridge g28 · evidence feeder + boundary + satellite/fire-record join active · engine: ' + base() });
         }
         // Give the first hotspot computation a moment, then peer-review it.
         setTimeout(verifyHotspots, 12000);
@@ -1440,7 +1532,9 @@ const AtlasBridge = (function () {
         verifyHotspots,
         setStudyArea,
         isHealthy: () => healthy,
+        isBusy: () => busy,
         getStudyArea: () => lastResolvedArea,
+        _: { engineAnswer },   // for the regression harness
     };
 })();
 

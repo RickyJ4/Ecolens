@@ -3,6 +3,7 @@ import 'package:ecolens/core/theme.dart';
 import 'package:ecolens/data/community_data.dart';
 import 'package:ecolens/viewmodels/community_viewmodel.dart';
 import 'package:ecolens/services/moderation_service.dart';
+import 'package:ecolens/views/community_stories_landing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -10,6 +11,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+/// Widest the stories hub grows.
+const double _hubMax = 880;
 
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key});
@@ -38,66 +42,23 @@ class _CommunityScreenState extends State<CommunityScreen> {
           .limit(20)
           .get();
 
-      if (snapshot.docs.isEmpty) {
-        // Honest empty state — no fabricated stories.
-        _stories = [];
-      } else {
-        _stories = snapshot.docs
-            .map(
-              (doc) => ConservationStory.fromMap(
-                doc.data() as Map<String, dynamic>,
-                doc.id,
-              ),
-            )
-            .toList();
-      }
+      // Honest empty state — no fabricated stories.
+      _stories = snapshot.docs
+          .map(
+            (doc) => ConservationStory.fromMap(
+              doc.data() as Map<String, dynamic>,
+              doc.id,
+            ),
+          )
+          .toList();
     } catch (e) {
       debugPrint('Error loading stories: $e');
-      _stories = _getSampleStories();
+      // A failed read shows the empty state. It never falls back to
+      // sample stories: those named people and figures that do not exist.
+      _stories = [];
     }
 
-    setState(() => _loadingStories = false);
-  }
-
-  List<ConservationStory> _getSampleStories() {
-    return [
-      ConservationStory(
-        id: '1',
-        title: 'Amazon Reforestation: 50,000 Trees Milestone',
-        summary:
-            'Local community achieves major milestone in restoring degraded pastureland to native forest.',
-        fullContent:
-            '''After three years of dedicated effort, the community of São Félix do Xingu has achieved a remarkable milestone: 50,000 native trees now grow where cattle pastures once dominated the landscape.\n\nThe project, supported by local NGOs and international funding, has not only restored forest cover but created sustainable livelihoods for over 200 families through agroforestry systems.\n\n"We're not just planting trees," says Maria Santos, project coordinator. "We're rebuilding an entire ecosystem while providing food security for our community."''',
-        imageUrl:
-            'https://images.unsplash.com/photo-1516026672322-bc52d61a55d5?w=800',
-        category: 'restoration',
-        location: 'Pará, Brazil',
-        author: 'EcoLens Team',
-        isVerified: true,
-        createdAt: DateTime.now().subtract(const Duration(days: 2)),
-        metrics: {
-          'trees_planted': 50000,
-          'carbon_tonnes': 2500,
-          'hectares': 120,
-        },
-      ),
-      ConservationStory(
-        id: '2',
-        title: 'Endangered Jaguar Population Recovery',
-        summary:
-            'Camera traps reveal growing jaguar population in protected corridor.',
-        fullContent:
-            '''New data from wildlife monitoring cameras has confirmed what conservationists hoped: jaguar populations are rebounding in the Atlantic Forest corridor.\n\nTwelve individual jaguars have been identified in the past year, up from just three confirmed individuals in 2020.''',
-        imageUrl:
-            'https://images.unsplash.com/photo-1546182990-dffeafbe841d?w=800',
-        category: 'wildlife',
-        location: 'Paraná, Brazil',
-        author: 'Panthera Brasil',
-        isVerified: true,
-        createdAt: DateTime.now().subtract(const Duration(days: 5)),
-        metrics: {'jaguars_identified': 12, 'corridor_km': 150},
-      ),
-    ];
+    if (mounted) setState(() => _loadingStories = false);
   }
 
   @override
@@ -106,79 +67,154 @@ class _CommunityScreenState extends State<CommunityScreen> {
       length: 2,
       child: Scaffold(
         backgroundColor: EcoPaper.paper,
-        body: SafeArea(
-          child: Column(
-            children: [
-              _buildSectionHeader(),
-              _buildTabBar(),
-              Expanded(
-                child: TabBarView(
-                  physics: const BouncingScrollPhysics(),
-                  children: [
-                    _buildClimateEventsTab(),
-                    _buildCommunityStoriesTabV2(),
-                  ],
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final phone = constraints.maxWidth < 600;
+            final pad = phone ? 16.0 : 32.0;
+            final width =
+                (constraints.maxWidth - 2 * pad).clamp(0.0, _hubMax);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _frame(pad, _buildSectionHeader(phone)),
+                _frame(pad, _buildTabBar()),
+                Expanded(
+                  child: TabBarView(
+                    physics: const BouncingScrollPhysics(),
+                    children: [
+                      _buildCommunityStoriesTabV2(phone: phone, pad: pad),
+                      _buildClimateEventsTab(
+                          phone: phone, pad: pad, width: width),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            );
+          },
         ),
       ),
     );
   }
+
+  /// Centres [child] in the hub column at full column width.
+  Widget _frame(double pad, Widget child) => Padding(
+        padding: EdgeInsets.symmetric(horizontal: pad),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: _hubMax),
+            child: SizedBox(width: double.infinity, child: child),
+          ),
+        ),
+      );
+
+  /// A white card that is one tap target.
+  Widget _cardShell({
+    required Widget child,
+    VoidCallback? onTap,
+    BoxDecoration? decoration,
+  }) {
+    return Container(
+      decoration: decoration ?? EcoPaper.card,
+      clipBehavior: Clip.antiAlias,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(onTap: onTap, child: child),
+      ),
+    );
+  }
+
+  Widget _iconTile(IconData icon, HazardTone tone, {double size = 44}) =>
+      Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: tone.tint,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(icon, color: tone.text, size: size * 0.5),
+      );
+
+  Widget _statusChip(String text) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: EcoPaper.track,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          text,
+          style: EcoPaper.sans(
+            size: 12,
+            weight: FontWeight.w700,
+            color: EcoPaper.navy,
+          ),
+        ),
+      );
 
   // ═══════════════════════════════════════════════════════════════
   // SECTION HEADER + TAB BAR
   // ═══════════════════════════════════════════════════════════════
 
-  Widget _buildSectionHeader() {
+  Widget _buildSectionHeader(bool phone) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+      padding: EdgeInsets.only(top: phone ? 24 : 40, bottom: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text('Community stories',
+              style: EcoPaper.title(size: phone ? 28 : 34)),
+          const SizedBox(height: 8),
           Text(
-            'COMMUNITY',
-            style: EcoPaper.label(color: EcoPaper.inkFaint),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Climate stories from the field',
-            style: EcoPaper.deck(size: 13),
+            'Told by the people living through it.',
+            style: EcoPaper.body(
+              size: phone ? 15 : 16,
+              color: EcoPaper.inkSoft,
+            ),
           ),
         ],
       ),
     );
   }
 
+  /// A segmented control: a track with the selected tab as a white pill.
   Widget _buildTabBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-      child: TabBar(
-        labelColor: EcoPaper.ink,
-        unselectedLabelColor: EcoPaper.inkFaint,
-        indicatorColor: EcoPaper.survey,
-        indicatorWeight: 2,
-        indicatorSize: TabBarIndicatorSize.label,
-        dividerColor: EcoPaper.rule,
-        labelStyle: GoogleFonts.inter(
-          fontSize: 13,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.2,
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: EcoPaper.track,
+          borderRadius: BorderRadius.circular(12),
         ),
-        unselectedLabelStyle: GoogleFonts.inter(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.2,
+        child: TabBar(
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          dividerColor: Colors.transparent,
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicator: BoxDecoration(
+            color: EcoPaper.paperRaised,
+            borderRadius: BorderRadius.circular(9),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x1A1F5B34),
+                blurRadius: 6,
+                offset: Offset(0, 2),
+              ),
+            ],
+          ),
+          labelColor: EcoPaper.ink,
+          unselectedLabelColor: EcoPaper.inkSoft,
+          labelStyle: EcoPaper.sans(size: 14, weight: FontWeight.w700),
+          unselectedLabelStyle:
+              EcoPaper.sans(size: 14, weight: FontWeight.w600),
+          labelPadding: const EdgeInsets.symmetric(horizontal: 18),
+          padding: EdgeInsets.zero,
+          overlayColor: WidgetStateProperty.all(Colors.transparent),
+          splashFactory: NoSplash.splashFactory,
+          tabs: const [
+            Tab(height: 38, text: 'Community stories'),
+            Tab(height: 38, text: 'Climate events'),
+          ],
         ),
-        padding: EdgeInsets.zero,
-        labelPadding: const EdgeInsets.symmetric(horizontal: 14),
-        tabAlignment: TabAlignment.start,
-        isScrollable: true,
-        tabs: const [
-          Tab(text: 'Climate Events'),
-          Tab(text: 'Community Stories'),
-        ],
       ),
     );
   }
@@ -190,177 +226,196 @@ class _CommunityScreenState extends State<CommunityScreen> {
   // Pakistan 2022 Floods.
   // ═══════════════════════════════════════════════════════════════
 
-  Widget _buildClimateEventsTab() {
-    // Cap the column to a readable max-width so on desktop the featured
-    // card doesn't stretch full-bleed (which made its 16:9 hero ~950px
-    // tall and pushed all the content below the fold).
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 80),
-          physics: const BouncingScrollPhysics(),
-          children: [
-            _buildSubsectionLabel('FEATURED', 'Latest event brief'),
-            const SizedBox(height: 12),
-            _buildPakistanFeaturedCard(),
-            const SizedBox(height: 28),
-            _buildSubsectionLabel('ALL CLIMATE EVENTS', null),
-            const SizedBox(height: 8),
-            _buildClimateEventListRow(
-              title: 'Pakistan 2022 Floods',
-              dateLabel: 'Jun 2026 · Updated weekly',
-              chapters: 19,
-              storymapUrl: '/stories/pakistan-2022/',
-              documentaryUrl: '/stories/pakistan-2022/documentary/',
-              documentaryReady: false,
-            ),
-            const SizedBox(height: 8),
-            _buildComingSoonRow(),
-          ],
+  Widget _buildClimateEventsTab({
+    required bool phone,
+    required double pad,
+    required double width,
+  }) {
+    return ListView(
+      key: const PageStorageKey<String>('community-climate-events'),
+      padding: const EdgeInsets.fromLTRB(0, 28, 0, 64),
+      physics: const BouncingScrollPhysics(),
+      children: [
+        _frame(pad,
+            _buildSubsectionLabel('Featured', 'The latest climate-event brief')),
+        const SizedBox(height: 14),
+        _frame(pad, _buildPakistanFeaturedCard(phone: phone, width: width)),
+        const SizedBox(height: 40),
+        _frame(pad, _buildSubsectionLabel('All climate events', null)),
+        const SizedBox(height: 14),
+        _frame(
+          pad,
+          _buildClimateEventListRow(
+            title: 'Pakistan 2022 Floods',
+            dateLabel: 'Jun 2026 · Updated weekly',
+            chapters: 19,
+            storymapUrl: '/stories/pakistan-2022/',
+            documentaryUrl: '/stories/pakistan-2022/documentary/',
+            documentaryReady: false,
+          ),
         ),
-      ),
+        const SizedBox(height: 12),
+        _frame(pad, _buildComingSoonRow()),
+      ],
     );
   }
 
-  Widget _buildPakistanFeaturedCard() {
-    return Container(
-      decoration: EcoPaper.card,
-      clipBehavior: Clip.antiAlias,
+  Widget _buildPakistanFeaturedCard({
+    required bool phone,
+    required double width,
+  }) {
+    final wide = width >= 760;
+    final flood = EcoPaper.hazard('FL');
+
+    final image = Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(color: EcoPaper.track),
+        // The NASA Landsat 'during' frame from the storymap.
+        Image.network(
+          Uri.base
+              .resolve('/stories/pakistan-2022/assets/hero_during.jpg')
+              .toString(),
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [flood.text, EcoPaper.navy],
+              ),
+            ),
+            child: const Center(
+              child: Icon(Icons.flood, color: Colors.white, size: 44),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 14,
+          left: 14,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.94),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(flood.icon, size: 14, color: flood.text),
+                const SizedBox(width: 6),
+                Text(
+                  'Climate event',
+                  style: EcoPaper.sans(
+                    size: 12.5,
+                    weight: FontWeight.w700,
+                    color: flood.text,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+
+    final body = Padding(
+      padding: EdgeInsets.all(phone ? 20 : 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          // Hero image — uses the NASA Landsat 'during' frame from the storymap.
-          // Fixed height instead of AspectRatio so it doesn't balloon to
-          // ~950px tall on desktop when the parent is full-bleed.
-          SizedBox(
-            height: 220,
-            width: double.infinity,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Image.network(
-                  '/stories/pakistan-2022/assets/hero_during.jpg',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    color: EcoPaper.paperDeep,
-                  ),
-                ),
-                // Dark scrim over the photograph for caption legibility
-                // (photo treatment, not UI decoration).
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.bottomCenter,
-                      end: Alignment.topCenter,
-                      colors: [
-                        Colors.black.withOpacity(0.75),
-                        Colors.black.withOpacity(0.05),
-                      ],
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 12,
-                  left: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: EcoPaper.paper.withOpacity(0.92),
-                      borderRadius: BorderRadius.circular(3),
-                      border: Border.all(color: EcoPaper.rule),
-                    ),
-                    child: Text(
-                      'CLIMATE EVENT',
-                      style: EcoPaper.label(size: 9, color: EcoPaper.ink),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  bottom: 14,
-                  left: 16,
-                  right: 16,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Pakistan 2022 Floods',
-                        style: GoogleFonts.lora(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w600,
-                          height: 1.15,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'One-third under water · 33 M affected · recovery unfinished',
-                        style: GoogleFonts.inter(
-                          color: Colors.white.withOpacity(0.85),
-                          fontSize: 12,
-                          height: 1.3,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+          Text('CLIMATE EVENT · UPDATED JUN 2026',
+              style: EcoPaper.label(size: 12, color: EcoPaper.teal)),
+          const SizedBox(height: 8),
+          Text('Pakistan 2022 Floods',
+              style: EcoPaper.title(size: phone ? 24 : 28)),
+          const SizedBox(height: 6),
+          Text(
+            'One-third under water · 33 M affected · recovery unfinished',
+            style: EcoPaper.sans(
+              size: 14.5,
+              weight: FontWeight.w600,
+              color: EcoPaper.inkSoft,
+              height: 1.45,
             ),
           ),
+          const SizedBox(height: 14),
+          Text(
+            'In summer 2022, monsoon rains and accelerated glacial melt put a third of Pakistan beneath water. Four years on, only 800 climate-resilient homes have replaced the 2.1 million destroyed.',
+            style: EcoPaper.body(size: 15, color: EcoPaper.inkSoft),
+          ),
+          const SizedBox(height: 16),
+          const Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _MetaChip(text: '19 chapters'),
+              _MetaChip(text: '3D flood simulation'),
+              _MetaChip(text: 'UNOSAT · WorldPop · IOM'),
+            ],
+          ),
+          const SizedBox(height: 22),
+          Row(
+            children: [
+              Expanded(
+                child: _FormatButton(
+                  icon: Icons.map_outlined,
+                  label: 'Story map',
+                  sublabel: 'Interactive',
+                  primary: true,
+                  onTap: () => _openStoryUrl('/stories/pakistan-2022/'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _FormatButton(
+                  icon: Icons.play_circle_outline,
+                  label: 'Documentary',
+                  sublabel: 'Short film',
+                  primary: false,
+                  onTap: () => _openStoryUrl(
+                    '/stories/pakistan-2022/documentary/',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
 
-          // Body
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    if (wide) {
+      final imageWidth = width * 0.42;
+      return _cardShell(
+        onTap: () => _openStoryUrl('/stories/pakistan-2022/'),
+        child: Stack(
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: const [
-                    _MetaChip(text: '19 chapters'),
-                    _MetaChip(text: '3D flood simulation'),
-                    _MetaChip(text: 'UNOSAT · WorldPop · IOM'),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'In summer 2022, monsoon rains and accelerated glacial melt put a third of Pakistan beneath water. Four years on, only 800 climate-resilient homes have replaced the 2.1 million destroyed.',
-                  style: EcoPaper.body(color: EcoPaper.inkSoft),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _FormatButton(
-                        icon: Icons.map_outlined,
-                        label: 'Story-map',
-                        sublabel: 'Interactive',
-                        primary: true,
-                        onTap: () =>
-                            _openStoryUrl('/stories/pakistan-2022/'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _FormatButton(
-                        icon: Icons.play_circle_outline,
-                        label: 'Documentary',
-                        sublabel: 'Short film',
-                        primary: false,
-                        onTap: () => _openStoryUrl(
-                          '/stories/pakistan-2022/documentary/',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                SizedBox(width: imageWidth, height: 380),
+                Expanded(child: body),
               ],
             ),
-          ),
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: imageWidth,
+              child: image,
+            ),
+          ],
+        ),
+      );
+    }
+    return _cardShell(
+      onTap: () => _openStoryUrl('/stories/pakistan-2022/'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(height: phone ? 200 : 260, child: image),
+          body,
         ],
       ),
     );
@@ -374,57 +429,29 @@ class _CommunityScreenState extends State<CommunityScreen> {
     required String documentaryUrl,
     required bool documentaryReady,
   }) {
-    return InkWell(
+    return _cardShell(
+      decoration: EcoPaper.flat,
       onTap: () => _openStoryUrl(storymapUrl),
-      borderRadius: BorderRadius.circular(3),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: EcoPaper.flat,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
         child: Row(
           children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: EcoPaper.paperDeep,
-                borderRadius: BorderRadius.circular(3),
-                border: Border.all(color: EcoPaper.rule),
-              ),
-              child: const Icon(
-                Icons.public,
-                color: EcoPaper.survey,
-                size: 18,
-              ),
-            ),
-            const SizedBox(width: 12),
+            _iconTile(Icons.flood, EcoPaper.hazard('FL')),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    title,
-                    style: GoogleFonts.lora(
-                      color: EcoPaper.ink,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  Text(title, style: EcoPaper.headline(size: 16.5)),
                   const SizedBox(height: 3),
                   Text(
                     '$dateLabel · $chapters chapters',
-                    style: GoogleFonts.inter(
-                      color: EcoPaper.inkFaint,
-                      fontSize: 11,
-                    ),
+                    style: EcoPaper.caption(size: 13),
                   ),
                 ],
               ),
             ),
-            const Icon(
-              Icons.chevron_right,
-              color: EcoPaper.inkFaint,
-              size: 20,
-            ),
+            const Icon(Icons.chevron_right, color: EcoPaper.inkFaint, size: 22),
           ],
         ),
       ),
@@ -433,31 +460,19 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   Widget _buildComingSoonRow() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(3),
-        border: Border.all(
-          color: EcoPaper.rule,
-          style: BorderStyle.solid,
-        ),
+        color: EcoPaper.track,
+        borderRadius: BorderRadius.circular(EcoPaper.radius),
       ),
       child: Row(
         children: [
-          const Icon(
-            Icons.more_horiz,
-            color: EcoPaper.inkFaint,
-            size: 18,
-          ),
-          const SizedBox(width: 10),
+          const Icon(Icons.more_horiz, color: EcoPaper.inkSoft, size: 20),
+          const SizedBox(width: 12),
           Expanded(
             child: Text(
               'More climate events coming as EcoLens partners with research and journalism teams.',
-              style: GoogleFonts.inter(
-                color: EcoPaper.inkFaint,
-                fontSize: 11.5,
-                height: 1.4,
-              ),
+              style: EcoPaper.body(size: 14, color: EcoPaper.inkSoft),
             ),
           ),
         ],
@@ -470,217 +485,227 @@ class _CommunityScreenState extends State<CommunityScreen> {
   // Primary-source, partnership-led stories. First slot reserved
   // for Homegrown Pigeon (New Westminster buried streams).
   // Existing Firestore conservation_stories shown below as
-  // "Recent community submissions" so legacy content isn't lost.
+  // "Community submissions" so legacy content isn't lost.
   // ═══════════════════════════════════════════════════════════════
 
-  Widget _buildCommunityStoriesTabV2() {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
-        child: _buildCommunityStoriesList(),
-      ),
-    );
-  }
-
-  Widget _buildCommunityStoriesList() {
+  Widget _buildCommunityStoriesTabV2({
+    required bool phone,
+    required double pad,
+  }) {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 80),
+      key: const PageStorageKey<String>('community-stories'),
+      padding: const EdgeInsets.fromLTRB(0, 28, 0, 64),
       physics: const BouncingScrollPhysics(),
       children: [
-        _buildSubsectionLabel('PUBLISHED', 'Local investigations'),
-        const SizedBox(height: 12),
-        _buildLeadInvestigationCard(),
-        const SizedBox(height: 28),
-        _buildSubsectionLabel('UPCOMING', 'In partnership development'),
-        const SizedBox(height: 12),
-        _buildPartnershipPlaceholderCard(),
-        const SizedBox(height: 28),
-        if (_stories.isNotEmpty) ...[
-          _buildSubsectionLabel('RECENT SUBMISSIONS', null),
-          const SizedBox(height: 8),
-          ..._stories.map(_buildStoryCard),
-        ] else if (!_loadingStories) ...[
-          _buildSubsectionLabel('RECENT SUBMISSIONS', null),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              'No community submissions yet.',
-              style: GoogleFonts.inter(
-                color: EcoPaper.inkFaint,
-                fontSize: 12,
+        // Explore a place through the people who live and work there: a
+        // full-bleed landscape and a guided journey, not a grid of cards.
+        _frame(pad, StoriesLanding.hero(context, phone: phone)),
+        const SizedBox(height: 40),
+        _frame(pad, _buildSubsectionLabel('What a story can do', 'Four purposes; every photograph only with consent')),
+        const SizedBox(height: 14),
+        _frame(pad, StoriesLanding.purposes(phone: phone)),
+        const SizedBox(height: 40),
+        _frame(pad, _buildSubsectionLabel('Published', 'Local investigations')),
+        const SizedBox(height: 14),
+        _frame(pad, _buildLeadInvestigationCard(phone: phone)),
+        const SizedBox(height: 40),
+        _frame(
+          pad,
+          _buildSubsectionLabel(
+              'In the works', 'In development with a community partner'),
+        ),
+        const SizedBox(height: 14),
+        _frame(pad, _buildPartnershipPlaceholderCard()),
+        const SizedBox(height: 40),
+        _frame(pad, StoriesLanding.onTheMap(context, openStory: _openStoryUrl)),
+        const SizedBox(height: 16),
+        _frame(pad, StoriesLanding.howAStoryGetsHere()),
+        const SizedBox(height: 40),
+        _frame(pad, _buildSubsectionLabel('Community submissions', null)),
+        const SizedBox(height: 14),
+        if (_stories.isNotEmpty)
+          for (final s in _stories)
+            _frame(
+              pad,
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: _buildStoryCard(s),
+              ),
+            )
+        else if (!_loadingStories)
+          _frame(
+            pad,
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: EcoPaper.flat,
+              child: Row(
+                children: [
+                  _iconTile(Icons.forum_outlined, EcoPaper.hazard('other')),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      'No community submissions yet.',
+                      style: EcoPaper.body(size: 15, color: EcoPaper.inkSoft),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-        ] else
+          )
+        else
           const Center(
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
-              child: CircularProgressIndicator(color: EcoPaper.survey),
+              child: CircularProgressIndicator(color: EcoPaper.navy),
             ),
           ),
       ],
     );
   }
 
-  /// The lead published investigation gets front-page treatment: a full
-  /// editorial feature card, not a list row. Serif headline, standfirst,
-  /// meta line, and one strong action — like the paper it is.
-  Widget _buildLeadInvestigationCard() {
-    return InkWell(
+  /// The lead published investigation: a coloured header standing in for
+  /// cover art until the story has its own photograph, then the headline,
+  /// standfirst, meta line and one strong action.
+  Widget _buildLeadInvestigationCard({required bool phone}) {
+    final tone = EcoPaper.hazard('TC'); // teal, for rivers and streams
+    return _cardShell(
       onTap: () => _openStoryUrl('/stories/daylighting-vancouver-2026/'),
-      borderRadius: BorderRadius.circular(3),
-      child: Container(
-        decoration: EcoPaper.card,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Masthead band — deep paper with a survey rule, standing in
-            // for cover art until the story has its own photograph.
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(22, 18, 22, 16),
-              decoration: const BoxDecoration(
-                color: EcoPaper.paperDeep,
-                border: Border(
-                  bottom: BorderSide(color: EcoPaper.survey, width: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: phone ? 168 : 200,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [tone.text, EcoPaper.navy],
+              ),
+            ),
+            child: Stack(
+              children: [
+                Center(
+                  child: Container(
+                    width: 76,
+                    height: 76,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.28)),
+                    ),
+                    child:
+                        const Icon(Icons.water, color: Colors.white, size: 36),
+                  ),
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
+                Positioned(
+                  left: 20,
+                  bottom: 16,
+                  child: Text(
                     'INVESTIGATION · VANCOUVER',
-                    style: EcoPaper.label(size: 9.5, color: EcoPaper.survey),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Coming Back — Daylighting Vancouver’s Buried Streams',
-                    style: GoogleFonts.lora(
-                      color: EcoPaper.ink,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                      height: 1.2,
+                    style: EcoPaper.label(
+                      size: 12,
+                      color: Colors.white.withValues(alpha: 0.85),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 16, 22, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'The creeks that built this city still run beneath it — '
-                    'piped, culverted, and forgotten. An eight-chapter '
-                    'investigation into where they went, and what it would '
-                    'take to bring them back to the surface.',
-                    style: GoogleFonts.lora(
-                      color: EcoPaper.inkSoft,
-                      fontSize: 14.5,
-                      fontStyle: FontStyle.italic,
-                      height: 1.5,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Text(
-                        'JUL 2026 · 8 CHAPTERS · STORYMAP',
-                        style: EcoPaper.label(size: 9, color: EcoPaper.inkFaint),
-                      ),
-                      const Spacer(),
-                      Container(
+          ),
+          Padding(
+            padding: EdgeInsets.all(phone ? 20 : 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Coming Back — Daylighting Vancouver’s Buried Streams',
+                  style: EcoPaper.title(size: phone ? 22 : 26)
+                      .copyWith(height: 1.2),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'The creeks that built this city still run beneath it — '
+                  'piped, culverted, and forgotten. An eight-chapter '
+                  'investigation into where they went, and what it would '
+                  'take to bring them back to the surface.',
+                  style: EcoPaper.deck(size: phone ? 15.5 : 16.5),
+                ),
+                const SizedBox(height: 20),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 12,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('Jul 2026 · 8 chapters · Story map',
+                        style: EcoPaper.caption(size: 13.5)),
+                    FilledButton.icon(
+                      onPressed: () => _openStoryUrl(
+                          '/stories/daylighting-vancouver-2026/'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: EcoPaper.navy,
+                        foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: EcoPaper.survey,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                        child: Text(
-                          'Read the investigation',
-                          style: GoogleFonts.inter(
-                            color: EcoPaper.paperRaised,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
+                            horizontal: 18, vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(EcoPaper.buttonRadius),
                         ),
                       ),
-                    ],
-                  ),
-                ],
-              ),
+                      icon: const Icon(Icons.arrow_forward, size: 18),
+                      label: Text(
+                        'Read the investigation',
+                        style: EcoPaper.sans(
+                          size: 14.5,
+                          weight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildPartnershipPlaceholderCard() {
     return Container(
-      decoration: EcoPaper.card,
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+      decoration: EcoPaper.flat,
+      padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: EcoPaper.paperDeep,
-                  borderRadius: BorderRadius.circular(3),
-                  border: Border.all(color: EcoPaper.rule),
-                ),
-                child: const Icon(
-                  Icons.groups_outlined,
-                  color: EcoPaper.survey,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 12),
+              _iconTile(Icons.groups_outlined, EcoPaper.hazard('TC')),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       'Buried Streams of New Westminster',
-                      style: GoogleFonts.lora(
-                        color: EcoPaper.ink,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: EcoPaper.headline(size: 17),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       'with Homegrown Pigeon Society',
-                      style: GoogleFonts.inter(
-                        color: EcoPaper.survey,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                      style: EcoPaper.sans(
+                        size: 13.5,
+                        weight: FontWeight.w600,
+                        color: EcoPaper.teal,
                       ),
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: EcoPaper.paperDeep,
-                  borderRadius: BorderRadius.circular(3),
-                  border: Border.all(color: EcoPaper.rule),
-                ),
-                child: Text(
-                  'IN DEV',
-                  style: EcoPaper.label(size: 9, color: EcoPaper.inkSoft),
-                ),
-              ),
+              const SizedBox(width: 8),
+              _statusChip('In development'),
             ],
           ),
           const SizedBox(height: 14),
@@ -690,31 +715,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             'century, and the daylighting work that could bring some of '
             'them back. Built with Homegrown Pigeon Society as the first '
             'EcoLens community partnership.',
-            style: EcoPaper.body(size: 12.5, color: EcoPaper.inkSoft),
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: EcoPaper.well,
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.schedule,
-                  color: EcoPaper.inkFaint,
-                  size: 14,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Meeting scheduled · launch target Aug 2026',
-                    style: GoogleFonts.inter(
-                      color: EcoPaper.inkSoft,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            style: EcoPaper.body(size: 15, color: EcoPaper.inkSoft),
           ),
         ],
       ),
@@ -726,22 +727,15 @@ class _CommunityScreenState extends State<CommunityScreen> {
   // ═══════════════════════════════════════════════════════════════
 
   Widget _buildSubsectionLabel(String label, String? sublabel) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: EcoPaper.label(size: 9, color: EcoPaper.inkFaint),
-        ),
+        Text(label, style: EcoPaper.heading(size: 20)),
         if (sublabel != null) ...[
-          const SizedBox(width: 8),
+          const SizedBox(height: 4),
           Text(
             sublabel,
-            style: GoogleFonts.inter(
-              color: EcoPaper.inkFaint,
-              fontSize: 11,
-            ),
+            style: EcoPaper.body(size: 14.5, color: EcoPaper.inkSoft),
           ),
         ],
       ],
@@ -794,13 +788,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
   Widget _buildConservationStoriesTab() {
     if (_loadingStories) {
       return const Center(
-        child: CircularProgressIndicator(color: EcoPaper.survey),
+        child: CircularProgressIndicator(color: EcoPaper.navy),
       );
     }
 
     return RefreshIndicator(
       onRefresh: _loadConservationStories,
-      color: EcoPaper.survey,
+      color: EcoPaper.navy,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
@@ -815,7 +809,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ),
           SliverList(
             delegate: SliverChildBuilderDelegate(
-              (context, index) => _buildStoryCard(_stories[index]),
+              (context, index) => Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                child: _buildStoryCard(_stories[index]),
+              ),
               childCount: _stories.length,
             ),
           ),
@@ -825,201 +822,164 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  /// A community submission from Firestore, as submitted.
   Widget _buildStoryCard(ConservationStory story) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-      decoration: EcoPaper.card,
-      clipBehavior: Clip.antiAlias,
+    final color = _getCategoryColor(story.category);
+    return _cardShell(
+      onTap: () => _showFullStory(story),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Hero Image
-          Stack(
-            children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Image.network(
-                  story.imageUrl,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    color: EcoPaper.paperDeep,
-                    child: const Center(
-                      child: Icon(
-                        Icons.image_not_supported,
-                        color: EcoPaper.inkFaint,
-                      ),
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Container(color: EcoPaper.track),
+                if (story.imageUrl.isNotEmpty)
+                  Image.network(
+                    story.imageUrl,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => const Center(
+                      child: Icon(Icons.image_not_supported_outlined,
+                          color: EcoPaper.inkFaint),
                     ),
                   ),
-                ),
-              ),
-              // Category Badge
-              Positioned(
-                top: 12,
-                left: 12,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _getCategoryColor(story.category).withOpacity(0.92),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _getCategoryIcon(story.category),
-                        color: EcoPaper.paperRaised,
-                        size: 12,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        story.category.toUpperCase(),
-                        style: GoogleFonts.inter(
-                          color: EcoPaper.paperRaised,
-                          fontSize: 9,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              // Verified Badge
-              if (story.isVerified)
                 Positioned(
                   top: 12,
-                  right: 12,
+                  left: 12,
                   child: Container(
-                    padding: const EdgeInsets.all(6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
-                      color: EcoPaper.survey.withOpacity(0.92),
-                      borderRadius: BorderRadius.circular(3),
+                      color: Colors.white.withValues(alpha: 0.94),
+                      borderRadius: BorderRadius.circular(999),
                     ),
-                    child: const Icon(
-                      Icons.verified,
-                      color: EcoPaper.paperRaised,
-                      size: 14,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(_getCategoryIcon(story.category),
+                            color: color, size: 14),
+                        const SizedBox(width: 6),
+                        Text(
+                          _capitalise(story.category),
+                          style: EcoPaper.sans(
+                            size: 12.5,
+                            weight: FontWeight.w700,
+                            color: color,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-            ],
+                if (story.isVerified)
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.94),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.verified,
+                          color: EcoPaper.teal, size: 16),
+                    ),
+                  ),
+              ],
+            ),
           ),
-          // Content
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Location and Author
                 Row(
                   children: [
-                    const Icon(
-                      Icons.location_on,
-                      color: EcoPaper.inkFaint,
-                      size: 12,
-                    ),
+                    const Icon(Icons.location_on_outlined,
+                        color: EcoPaper.inkFaint, size: 15),
                     const SizedBox(width: 4),
-                    Text(
-                      story.location,
-                      style: GoogleFonts.inter(
-                        color: EcoPaper.inkFaint,
-                        fontSize: 10,
+                    Expanded(
+                      child: Text(
+                        story.location,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: EcoPaper.caption(size: 13),
                       ),
                     ),
-                    const Spacer(),
-                    Text(
-                      story.author,
-                      style: GoogleFonts.inter(
-                        color: EcoPaper.inkFaint,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        story.author,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: EcoPaper.sans(
+                          size: 13,
+                          weight: FontWeight.w700,
+                          color: EcoPaper.inkSoft,
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                // Title
+                const SizedBox(height: 10),
                 Text(
                   story.title,
-                  style: EcoPaper.headline(size: 17),
+                  style: EcoPaper.headline(size: 18.5),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 8),
-                // Summary
+                const SizedBox(height: 6),
                 Text(
                   story.summary,
-                  style: EcoPaper.body(size: 12, color: EcoPaper.inkSoft),
+                  style: EcoPaper.body(size: 14.5, color: EcoPaper.inkSoft),
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 16),
-                // Impact Metrics
                 if (story.metrics.isNotEmpty) ...[
+                  const SizedBox(height: 14),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: story.metrics.entries.take(3).map((entry) {
                       return Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
+                          horizontal: 12,
                           vertical: 6,
                         ),
-                        decoration: EcoPaper.well,
+                        decoration: BoxDecoration(
+                          color: EcoPaper.paper,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: EcoPaper.rule),
+                        ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
                               _formatMetricValue(entry.key, entry.value),
-                              style: EcoPaper.data(size: 11),
+                              style: EcoPaper.data(size: 13)
+                                  .copyWith(fontWeight: FontWeight.w800),
                             ),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 6),
                             Text(
                               _formatMetricLabel(entry.key),
-                              style: GoogleFonts.inter(
-                                color: EcoPaper.inkFaint,
-                                fontSize: 10,
-                              ),
+                              style: EcoPaper.caption(size: 12.5),
                             ),
                           ],
                         ),
                       );
                     }).toList(),
                   ),
-                  const SizedBox(height: 12),
                 ],
-                // Read More Button
-                SizedBox(
-                  width: double.infinity,
-                  child: TextButton(
-                    onPressed: () => _showFullStory(story),
-                    style: TextButton.styleFrom(
-                      backgroundColor: EcoPaper.paperRaised,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(3),
-                        side: const BorderSide(color: EcoPaper.ink),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          'READ FULL STORY',
-                          style: EcoPaper.label(size: 11, color: EcoPaper.ink),
-                        ),
-                        const SizedBox(width: 6),
-                        const Icon(
-                          Icons.arrow_forward,
-                          color: EcoPaper.ink,
-                          size: 14,
-                        ),
-                      ],
-                    ),
-                  ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Text('Read the full story', style: EcoPaper.link(size: 14.5)),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.arrow_forward,
+                        color: EcoPaper.teal, size: 16),
+                  ],
                 ),
               ],
             ),
@@ -1040,13 +1000,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
         maxChildSize: 0.95,
         builder: (context, scrollController) => Container(
           decoration: const BoxDecoration(
-            color: EcoPaper.paper,
-            border: Border(top: BorderSide(color: EcoPaper.rule)),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(3)),
+            color: EcoPaper.paperRaised,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
           ),
           child: Column(
             children: [
-              // Handle
               Container(
                 margin: const EdgeInsets.symmetric(vertical: 12),
                 width: 40,
@@ -1056,116 +1014,117 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              // Content
               Expanded(
                 child: SingleChildScrollView(
                   controller: scrollController,
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Hero Image
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: AspectRatio(
-                          aspectRatio: 16 / 9,
-                          child: Image.network(
-                            story.imageUrl,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      // Title
-                      Text(
-                        story.title,
-                        style: EcoPaper.headline(size: 22),
-                      ),
-                      const SizedBox(height: 12),
-                      // Meta
-                      Row(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 720),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (story.isVerified) ...[
-                            const Icon(
-                              Icons.verified,
-                              color: EcoPaper.survey,
-                              size: 16,
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          Text(
-                            story.author,
-                            style: GoogleFonts.inter(
-                              color: EcoPaper.inkFaint,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          const Icon(
-                            Icons.location_on,
-                            color: EcoPaper.inkFaint,
-                            size: 12,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            story.location,
-                            style: GoogleFonts.inter(
-                              color: EcoPaper.inkSoft,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-                      // Full Content
-                      Text(
-                        story.fullContent,
-                        style: EcoPaper.body(size: 14),
-                      ),
-                      const SizedBox(height: 24),
-                      // Impact Metrics
-                      if (story.metrics.isNotEmpty) ...[
-                        Text(
-                          'IMPACT METRICS',
-                          style: EcoPaper.label(
-                            size: 11,
-                            color: EcoPaper.inkFaint,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: story.metrics.entries.map((entry) {
-                            return Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
+                          if (story.imageUrl.isNotEmpty) ...[
+                            ClipRRect(
+                              borderRadius:
+                                  BorderRadius.circular(EcoPaper.radius),
+                              child: AspectRatio(
+                                aspectRatio: 16 / 9,
+                                child: Image.network(
+                                  story.imageUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) =>
+                                      Container(color: EcoPaper.track),
+                                ),
                               ),
-                              decoration: EcoPaper.well,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                            ),
+                            const SizedBox(height: 20),
+                          ],
+                          Text(story.title, style: EcoPaper.title(size: 28)),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  if (story.isVerified) ...[
+                                    const Icon(Icons.verified,
+                                        color: EcoPaper.teal, size: 16),
+                                    const SizedBox(width: 4),
+                                  ],
                                   Text(
-                                    _formatMetricValue(entry.key, entry.value),
-                                    style: EcoPaper.data(size: 18),
-                                  ),
-                                  Text(
-                                    _formatMetricLabel(entry.key),
-                                    style: GoogleFonts.inter(
-                                      color: EcoPaper.inkFaint,
-                                      fontSize: 11,
+                                    story.author,
+                                    style: EcoPaper.sans(
+                                      size: 14,
+                                      weight: FontWeight.w700,
                                     ),
                                   ),
                                 ],
                               ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-                      const SizedBox(height: 40),
-                    ],
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.location_on_outlined,
+                                      color: EcoPaper.inkFaint, size: 15),
+                                  const SizedBox(width: 4),
+                                  Text(story.location,
+                                      style: EcoPaper.caption(size: 14)),
+                                ],
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 24),
+                          Text(
+                            story.fullContent,
+                            style: EcoPaper.body(size: 17)
+                                .copyWith(height: 1.65),
+                          ),
+                          if (story.metrics.isNotEmpty) ...[
+                            const SizedBox(height: 28),
+                            Text('IMPACT, AS SUBMITTED',
+                                style: EcoPaper.label(size: 12)),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: story.metrics.entries.map((entry) {
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: EcoPaper.paper,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: EcoPaper.rule),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _formatMetricValue(
+                                            entry.key, entry.value),
+                                        style: EcoPaper.data(size: 20)
+                                            .copyWith(
+                                                fontWeight: FontWeight.w800),
+                                      ),
+                                      Text(
+                                        _formatMetricLabel(entry.key),
+                                        style: EcoPaper.caption(size: 12.5),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1176,6 +1135,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  String _capitalise(String s) =>
+      s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
   Color _getCategoryColor(String category) {
     switch (category) {
       case 'restoration':
@@ -1183,9 +1145,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
       case 'wildlife':
         return EcoPaper.amber;
       case 'community':
-        return EcoPaper.survey;
+        return EcoPaper.teal;
       case 'research':
-        return EcoPaper.survey;
+        return EcoPaper.navy;
       default:
         return EcoPaper.inkSoft;
     }
@@ -1218,14 +1180,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   String _formatMetricValue(String key, dynamic value) {
+    if (value is! num) return value.toString();
     if (key.contains('percent')) {
       return '$value%';
     } else if (key.contains('tonnes') || key.contains('carbon')) {
-      return '${_formatNumber(value as int)}t';
-    } else if (key.contains('hectares') || key.contains('km')) {
-      return _formatNumber(value as int);
+      return '${_formatNumber(value.round())}t';
     }
-    return _formatNumber(value as int);
+    return _formatNumber(value.round());
   }
 
   String _formatNumber(int number) {
@@ -1254,7 +1215,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
                 color: EcoPaper.paperDeep,
-                borderRadius: BorderRadius.circular(3),
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: EcoPaper.rule),
               ),
               child: const Icon(
@@ -1270,7 +1231,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 children: [
                   Text(
                     "Community Guidelines",
-                    style: GoogleFonts.inter(
+                    style: GoogleFonts.plusJakartaSans(
                       color: EcoPaper.ink,
                       fontSize: 13,
                       fontWeight: FontWeight.bold,
@@ -1279,7 +1240,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   const SizedBox(height: 4),
                   Text(
                     "Zero tolerance for abuse. Report issues to:",
-                    style: GoogleFonts.inter(
+                    style: GoogleFonts.plusJakartaSans(
                       color: EcoPaper.inkSoft,
                       fontSize: 11,
                     ),
@@ -1287,7 +1248,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   const SizedBox(height: 2),
                   Text(
                     "hello@rickyj.io",
-                    style: GoogleFonts.inter(
+                    style: GoogleFonts.plusJakartaSans(
                       color: EcoPaper.survey,
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
@@ -1316,7 +1277,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: EcoPaper.paperRaised,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(3),
+          borderRadius: BorderRadius.circular(10),
           side: const BorderSide(color: EcoPaper.rule),
         ),
         title: Row(
@@ -1325,7 +1286,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             const SizedBox(width: 12),
             Text(
               "Community Guidelines",
-              style: GoogleFonts.lora(
+              style: GoogleFonts.plusJakartaSans(
                 color: EcoPaper.ink,
                 fontWeight: FontWeight.w600,
                 fontSize: 16,
@@ -1459,7 +1420,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
                         color: EcoPaper.paperDeep,
-                        borderRadius: BorderRadius.circular(3),
+                        borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: EcoPaper.rule),
                       ),
                       child: vm.isUploading
@@ -1530,13 +1491,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       decoration: BoxDecoration(
         color: EcoPaper.paperRaised,
-        borderRadius: BorderRadius.circular(3),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: isPending ? EcoPaper.amber : EcoPaper.rule,
         ),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x1A232019),
+            color: Color(0x1A1A2B1F),
             offset: Offset(3, 3),
             blurRadius: 0,
           ),
@@ -1578,7 +1539,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       ),
                       color: EcoPaper.paperRaised,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(3),
+                        borderRadius: BorderRadius.circular(10),
                         side: const BorderSide(color: EcoPaper.rule),
                       ),
                       onSelected: (value) =>
@@ -1716,7 +1677,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   const SizedBox(width: 12),
                   Text(
                     "Report Post",
-                    style: GoogleFonts.lora(
+                    style: GoogleFonts.plusJakartaSans(
                       color: EcoPaper.ink,
                       fontSize: 18,
                       fontWeight: FontWeight.w600,
@@ -1727,7 +1688,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               const SizedBox(height: 8),
               Text(
                 "Why are you reporting this post?",
-                style: GoogleFonts.inter(
+                style: GoogleFonts.plusJakartaSans(
                   color: EcoPaper.inkSoft,
                   fontSize: 13,
                 ),
@@ -1743,7 +1704,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       color: selectedReason == reason
                           ? EcoPaper.paperDeep
                           : EcoPaper.paperRaised,
-                      borderRadius: BorderRadius.circular(3),
+                      borderRadius: BorderRadius.circular(10),
                       border: Border.all(
                         color: selectedReason == reason
                             ? EcoPaper.amber
@@ -1784,7 +1745,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     foregroundColor: EcoPaper.paperRaised,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(3),
+                      borderRadius: BorderRadius.circular(10),
                     ),
                   ),
                   onPressed: selectedReason == null
@@ -1825,7 +1786,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: EcoPaper.paperRaised,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(3),
+          borderRadius: BorderRadius.circular(10),
           side: const BorderSide(color: EcoPaper.rule),
         ),
         title: const Row(
@@ -1880,7 +1841,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: EcoPaper.paperRaised,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(3),
+          borderRadius: BorderRadius.circular(10),
           side: const BorderSide(color: EcoPaper.rule),
         ),
         title: const Row(
@@ -1965,7 +1926,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
                 color: EcoPaper.amber,
-                borderRadius: BorderRadius.circular(3),
+                borderRadius: BorderRadius.circular(10),
               ),
               child: const Row(
                 children: [
@@ -1996,12 +1957,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
           backgroundColor: EcoPaper.survey,
           elevation: 0,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: BorderRadius.circular(10),
           ),
           icon: const Icon(Icons.add, color: EcoPaper.paperRaised),
           label: Text(
             "NEW REPORT",
-            style: GoogleFonts.inter(
+            style: GoogleFonts.plusJakartaSans(
               color: EcoPaper.paperRaised,
               fontWeight: FontWeight.bold,
               fontSize: 12,
@@ -2076,7 +2037,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   filled: true,
                   fillColor: EcoPaper.paperRaised,
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(3),
+                    borderRadius: BorderRadius.circular(10),
                     borderSide: const BorderSide(color: EcoPaper.rule),
                   ),
                 ),
@@ -2092,7 +2053,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   filled: true,
                   fillColor: EcoPaper.paperRaised,
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(3),
+                    borderRadius: BorderRadius.circular(10),
                     borderSide: const BorderSide(color: EcoPaper.rule),
                   ),
                 ),
@@ -2109,7 +2070,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     filled: true,
                     fillColor: EcoPaper.paperRaised,
                     border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(3),
+                      borderRadius: BorderRadius.circular(10),
                       borderSide: const BorderSide(color: EcoPaper.rule),
                     ),
                   ),
@@ -2126,7 +2087,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         : EcoPaper.fire,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(3),
+                      borderRadius: BorderRadius.circular(10),
                     ),
                   ),
                   onPressed: vm.isUploading
@@ -2195,7 +2156,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
           color: isActive ? EcoPaper.paperDeep : EcoPaper.paperRaised,
-          borderRadius: BorderRadius.circular(3),
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: isActive ? EcoPaper.survey : EcoPaper.rule,
             width: isActive ? 2 : 1,
@@ -2283,19 +2244,17 @@ class _MetaChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: EcoPaper.paperDeep,
-        borderRadius: BorderRadius.circular(3),
-        border: Border.all(color: EcoPaper.rule),
+        color: EcoPaper.track,
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         text,
-        style: GoogleFonts.inter(
+        style: EcoPaper.sans(
+          size: 12.5,
+          weight: FontWeight.w600,
           color: EcoPaper.inkSoft,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.2,
         ),
       ),
     );
@@ -2319,27 +2278,21 @@ class _FormatButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fg = primary ? Colors.white : EcoPaper.navy;
     return Material(
-      color: Colors.transparent,
+      color: primary ? EcoPaper.navy : EcoPaper.paperRaised,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(EcoPaper.buttonRadius),
+        side: BorderSide(color: primary ? EcoPaper.navy : EcoPaper.rule),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(3),
-        child: Container(
+        child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: EcoPaper.paperRaised,
-            borderRadius: BorderRadius.circular(3),
-            border: Border.all(
-              color: primary ? EcoPaper.survey : EcoPaper.rule,
-            ),
-          ),
           child: Row(
             children: [
-              Icon(
-                icon,
-                color: primary ? EcoPaper.survey : EcoPaper.inkSoft,
-                size: 18,
-              ),
+              Icon(icon, color: fg, size: 20),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -2347,19 +2300,25 @@ class _FormatButton extends StatelessWidget {
                   children: [
                     Text(
                       label,
-                      style: GoogleFonts.inter(
-                        color: primary ? EcoPaper.survey : EcoPaper.ink,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: EcoPaper.sans(
+                        size: 14,
+                        weight: FontWeight.w700,
+                        color: fg,
                       ),
                     ),
                     const SizedBox(height: 1),
                     Text(
                       sublabel,
-                      style: GoogleFonts.inter(
-                        color: EcoPaper.inkFaint,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w500,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: EcoPaper.sans(
+                        size: 12,
+                        weight: FontWeight.w500,
+                        color: primary
+                            ? Colors.white.withValues(alpha: 0.75)
+                            : EcoPaper.inkFaint,
                       ),
                     ),
                   ],

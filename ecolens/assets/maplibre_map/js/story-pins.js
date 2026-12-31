@@ -2,7 +2,7 @@
    EcoLens — Story Pins (the Places spine)
    Renders every geography EcoLens has reported on as a
    first-class editorial pin on the map. Clicking a pin opens a
-   story card that deep-links into the storymap, Insights, and
+   story card that deep-links into the storymap and
    (later) Community — making the map the front page of the
    publication rather than a bare data viewer.
 
@@ -22,9 +22,9 @@ const StoryPins = (() => {
     let userMarker = null;
 
     const STATUS_META = {
-        published:      { color: '#00D26A', label: 'PUBLISHED' },
-        coming_soon:    { color: '#00BCD4', label: 'COMING SOON' },
-        in_development: { color: '#FBBF24', label: 'IN DEVELOPMENT' }
+        published:      { color: '#1F5B34', label: 'PUBLISHED' },
+        coming_soon:    { color: '#5E9E3F', label: 'COMING SOON' },
+        in_development: { color: '#B35C00', label: 'IN DEVELOPMENT' }
     };
 
     const escapeHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({
@@ -43,102 +43,42 @@ const StoryPins = (() => {
         if (document.getElementById('story-pins-css')) return;
         const css = `
         .sp-popup .maplibregl-popup-content {
-            background: rgba(13, 17, 23, 0.96);
-            border: 1px solid rgba(255,255,255,0.12);
-            border-radius: 12px;
-            padding: 0;
-            width: 320px;
-            max-width: 86vw;
-            box-shadow: 0 22px 60px rgba(0,0,0,0.55);
-            font-family: Inter, -apple-system, "Segoe UI", sans-serif;
-            overflow: hidden;
+            background: #fff; border: 1px solid #D2E2CB; border-radius: 14px;
+            padding: 0; width: 320px; max-width: 86vw;
+            box-shadow: 0 2px 6px rgba(31, 91, 52,.08), 0 14px 40px rgba(31, 91, 52,.16);
+            font-family: "Plus Jakarta Sans", system-ui, sans-serif; overflow: hidden;
         }
-        .sp-popup .maplibregl-popup-close-button {
-            color: rgba(255,255,255,0.55);
-            font-size: 18px; right: 6px; top: 4px; z-index: 2;
-        }
-        .sp-popup .maplibregl-popup-tip { border-top-color: rgba(13,17,23,0.96); }
-        .sp-card { padding: 16px 16px 14px; }
-        .sp-kicker {
-            font-size: 9.5px; font-weight: 800; letter-spacing: 1.6px;
-            text-transform: uppercase; margin-bottom: 7px;
-        }
-        .sp-title {
-            color: #fff; font-size: 16.5px; font-weight: 800;
-            letter-spacing: -0.2px; line-height: 1.2; margin-bottom: 7px;
-        }
-        .sp-dek {
-            color: rgba(255,255,255,0.68); font-size: 12px;
-            line-height: 1.5; margin-bottom: 11px;
-        }
-        .sp-near {
-            color: #7ec4e8; font-size: 11.5px; font-weight: 700;
-            margin-bottom: 9px; display: flex; align-items: center; gap: 6px;
-        }
-        .sp-facts { margin: 0 0 12px; padding: 0; list-style: none; }
-        .sp-facts li {
-            color: rgba(255,255,255,0.55); font-size: 10.8px;
-            line-height: 1.45; padding-left: 14px; position: relative;
-            margin-bottom: 4px;
-        }
-        .sp-facts li::before {
-            content: ""; position: absolute; left: 0; top: 6px;
-            width: 5px; height: 5px; border-radius: 50%;
-            background: rgba(0, 210, 106, 0.7);
-        }
-        .sp-actions { display: grid; gap: 7px; }
-        .sp-btn {
-            display: block; width: 100%; text-align: center;
-            padding: 9px 12px; border-radius: 8px; cursor: pointer;
-            font-size: 12px; font-weight: 700; letter-spacing: 0.2px;
-            border: 1px solid transparent; transition: filter 140ms;
-        }
-        .sp-btn:hover { filter: brightness(1.15); }
-        .sp-btn.primary { background: #00D26A; color: #06130b; }
-        .sp-btn.secondary {
-            background: rgba(0, 188, 212, 0.12); color: #00BCD4;
-            border-color: rgba(0, 188, 212, 0.35);
-        }
-        .sp-btn.muted {
-            background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.5);
-            border-color: rgba(255,255,255,0.1); cursor: default;
-        }
-        .sp-nearyou-ctrl {
-            background: rgba(13, 17, 23, 0.88) !important;
-            border: 1px solid rgba(255,255,255,0.14);
-            border-radius: 8px !important;
-            overflow: hidden;
-        }
-        .sp-nearyou-btn {
-            display: flex; align-items: center; gap: 7px;
-            background: none; border: none; cursor: pointer;
-            padding: 8px 12px;
-            color: #e8f2fa; font-size: 11.5px; font-weight: 700;
-            font-family: Inter, sans-serif; letter-spacing: 0.3px;
-            white-space: nowrap;
-        }
-        .sp-nearyou-btn:hover { background: rgba(255,255,255,0.07); }
-        .sp-nearyou-btn .dot {
-            width: 8px; height: 8px; border-radius: 50%;
-            background: #00D26A; box-shadow: 0 0 8px rgba(0,210,106,0.8);
-        }
+        .sp-popup .maplibregl-popup-close-button { color: #6C8072; font-size: 20px; right: 8px; top: 6px; z-index: 2; }
+        .sp-popup .maplibregl-popup-tip { border-top-color: #fff; border-bottom-color: #fff; }
+        .sp-card { padding: 18px 18px 16px; }
+        .sp-kicker { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 8px; }
+        .sp-title { color: #1A2B1F; font-size: 18px; font-weight: 800; letter-spacing: -0.2px; line-height: 1.22; margin-bottom: 8px; }
+        .sp-dek { color: #4F6454; font-size: 13.5px; line-height: 1.55; margin-bottom: 12px; }
+        .sp-near { color: #5E9E3F; font-size: 12.5px; font-weight: 700; margin-bottom: 10px; }
+        .sp-facts { margin: 0 0 14px; padding: 0; list-style: none; }
+        .sp-facts li { color: #384C3E; font-size: 12.5px; line-height: 1.5; padding-left: 14px; position: relative; margin-bottom: 5px; }
+        .sp-facts li::before { content: ""; position: absolute; left: 0; top: 7px; width: 6px; height: 6px; border-radius: 50%; background: #5E9E3F; }
+        .sp-actions { display: grid; gap: 8px; }
+        .sp-btn { display: block; width: 100%; text-align: center; padding: 10px 12px; border-radius: 10px; cursor: pointer;
+            font: 700 13px "Plus Jakarta Sans", system-ui, sans-serif; border: 1px solid transparent; }
+        .sp-btn.primary { background: #1F5B34; color: #fff; }
+        .sp-btn.primary:hover { background: #2C7445; }
+        .sp-btn.secondary { background: #fff; color: #1F5B34; border-color: #D2E2CB; }
+        .sp-btn.secondary:hover { border-color: #1F5B34; }
+        .sp-btn.muted { background: #EAF5E3; color: #5C7062; cursor: default; }
+        .sp-nearyou-ctrl { background: #fff !important; border: 1px solid #D2E2CB; border-radius: 999px !important; overflow: hidden;
+            box-shadow: 0 1px 2px rgba(31, 91, 52,.06), 0 6px 24px rgba(31, 91, 52,.08) !important; }
+        .sp-nearyou-btn { display: flex; align-items: center; gap: 8px; background: none; border: none; cursor: pointer; padding: 9px 14px;
+            color: #1A2B1F; font: 700 12.5px "Plus Jakarta Sans", system-ui, sans-serif; white-space: nowrap; }
+        .sp-nearyou-btn:hover { background: #EAF5E3; }
+        .sp-nearyou-btn .dot { width: 9px; height: 9px; border-radius: 50%; background: #1F5B34; box-shadow: 0 0 0 3px rgba(31, 91, 52,.15); }
         .sp-nearyou-btn.busy { opacity: 0.6; pointer-events: none; }
-        .sp-toast {
-            position: absolute; left: 50%; bottom: 26px; z-index: 30;
-            transform: translateX(-50%);
-            background: rgba(13, 17, 23, 0.94); color: #e8f2fa;
-            border: 1px solid rgba(255,255,255,0.14);
-            padding: 10px 16px; border-radius: 8px;
-            font-family: Inter, sans-serif; font-size: 12px; font-weight: 600;
-            pointer-events: none; opacity: 0;
-            transition: opacity 240ms ease;
-        }
+        .sp-toast { position: absolute; left: 50%; bottom: 96px; z-index: 30; transform: translateX(-50%);
+            background: #1A2B1F; color: #fff; padding: 10px 16px; border-radius: 10px;
+            font: 600 13px "Plus Jakarta Sans", system-ui, sans-serif; pointer-events: none; opacity: 0; transition: opacity 240ms ease; }
         .sp-toast.show { opacity: 1; }
-        .sp-user-marker {
-            width: 14px; height: 14px; border-radius: 50%;
-            background: #7ec4e8; border: 2.5px solid #fff;
-            box-shadow: 0 0 0 4px rgba(126, 196, 232, 0.35), 0 2px 8px rgba(0,0,0,0.5);
-        }`;
+        .sp-user-marker { width: 14px; height: 14px; border-radius: 50%; background: #1C7ED6; border: 2.5px solid #fff;
+            box-shadow: 0 0 0 5px rgba(28,126,214,.25), 0 2px 8px rgba(31, 91, 52,.35); }`;
         const el = document.createElement('style');
         el.id = 'story-pins-css';
         el.textContent = css;
@@ -163,7 +103,11 @@ const StoryPins = (() => {
     function addLayers() {
         const features = places.map((p) => ({
             type: 'Feature',
-            properties: { id: p.id, status: p.status },
+            properties: {
+                id: p.id, status: p.status, name: p.name,
+                tag: p.status === 'published' ? 'EcoLens story'
+                    : p.status === 'coming_soon' ? 'Story coming soon' : 'Story in the works',
+            },
             geometry: { type: 'Point', coordinates: [p.lon, p.lat] }
         }));
         map.addSource('story-pins', {
@@ -176,10 +120,10 @@ const StoryPins = (() => {
             paint: {
                 'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 14, 8, 20],
                 'circle-color': ['match', ['get', 'status'],
-                    'published', '#00D26A',
-                    'coming_soon', '#00BCD4',
-                    'in_development', '#FBBF24', '#888'],
-                'circle-opacity': 0.18,
+                    'published', '#1F5B34',
+                    'coming_soon', '#5E9E3F',
+                    'in_development', '#B35C00', '#888'],
+                'circle-opacity': 0.16,
                 'circle-blur': 0.4
             }
         });
@@ -188,12 +132,35 @@ const StoryPins = (() => {
             paint: {
                 'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 6, 8, 9],
                 'circle-color': ['match', ['get', 'status'],
-                    'published', '#00D26A',
-                    'coming_soon', '#00BCD4',
-                    'in_development', '#FBBF24', '#888'],
-                'circle-stroke-color': '#0d1117',
+                    'published', '#1F5B34',
+                    'coming_soon', '#5E9E3F',
+                    'in_development', '#B35C00', '#888'],
+                'circle-stroke-color': '#FFFFFF',
                 'circle-stroke-width': 2.5,
                 'circle-opacity': ['match', ['get', 'status'], 'published', 1, 0.85]
+            }
+        });
+
+        // Name every pin: an unlabelled coloured dot was a mystery.
+        map.addLayer({
+            id: 'story-pins-label', type: 'symbol', source: 'story-pins', minzoom: 3.5,
+            layout: {
+                'text-field': ['format',
+                    ['get', 'name'], { 'font-scale': 1.0 },
+                    '\n', {},
+                    ['get', 'tag'], { 'font-scale': 0.82, 'text-font': ['literal', ['Noto Sans Regular']] }],
+                'text-font': ['Noto Sans Bold'],
+                'text-size': 12.5,
+                'text-anchor': 'left',
+                'text-offset': [1.1, 0],
+                'text-justify': 'left',
+                'text-max-width': 14,
+                'text-optional': true,
+            },
+            paint: {
+                'text-color': ['match', ['get', 'status'], 'published', '#1F5B34', 'coming_soon', '#0B5E6E', '#8A4700'],
+                'text-halo-color': 'rgba(255,255,255,0.96)',
+                'text-halo-width': 1.8,
             }
         });
 
@@ -218,9 +185,6 @@ const StoryPins = (() => {
         const actions = [];
         if (place.status === 'published' && place.storyUrl) {
             actions.push(`<button class="sp-btn primary" data-nav="${escapeHtml(place.storyUrl)}">${escapeHtml(place.storyLabel || 'Read the investigation')}</button>`);
-        }
-        if (place.insightsRoute) {
-            actions.push(`<button class="sp-btn secondary" data-nav="${escapeHtml(place.insightsRoute)}">See the numbers · Insights</button>`);
         }
         if (place.status !== 'published') {
             actions.push(`<div class="sp-btn muted">${meta.label === 'COMING SOON' ? 'Story coming soon' : 'In development — launching soon'}</div>`);
@@ -311,6 +275,7 @@ const StoryPins = (() => {
             btn.type = 'button';
             btn.title = 'Find the documented place nearest to you';
             btn.innerHTML = '<span class="dot"></span>Stories near you';
+            btn.title = 'Find the EcoLens story closest to you';
             btn.addEventListener('click', () => locateNearest(btn));
             this._container.appendChild(btn);
             return this._container;
@@ -319,6 +284,7 @@ const StoryPins = (() => {
     }
 
     /* ── Init ── */
+    const ON_MAP = false;
     async function init(mapInstance) {
         map = mapInstance;
         injectStyles();
@@ -332,12 +298,15 @@ const StoryPins = (() => {
             return;
         }
         if (!places.length) return;
+        // Stories live in the Community section for now: the map keeps the
+        // list (for links) but draws no pins and no "Stories near you" button.
+        if (!ON_MAP) return;
         addLayers();
         map.addControl(new NearYouControl(), 'top-right');
         console.log(`[story-pins] ${places.length} places loaded`);
     }
 
-    return { init, openCard, get places() { return places; } };
+    return { init, openCard, onMap: ON_MAP, get places() { return places; } };
 })();
 
 window.StoryPins = StoryPins;

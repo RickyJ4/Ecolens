@@ -1,0 +1,40 @@
+{
+ "title": "Warming by 2040-2059, middle emissions path (SSP2-4.5)",
+ "unit": "degC above 1995-2014",
+ "stops": [
+  [
+   0.5,
+   "#FFF3C4"
+  ],
+  [
+   1.0,
+   "#FFE08A"
+  ],
+  [
+   1.5,
+   "#FDB863"
+  ],
+  [
+   2.0,
+   "#F4874B"
+  ],
+  [
+   2.5,
+   "#E0533A"
+  ],
+  [
+   3.0,
+   "#B8283A"
+  ],
+  [
+   4.0,
+   "#7A1035"
+  ],
+  [
+   5.0,
+   "#4A0C2E"
+  ]
+ ],
+ "source": "World Bank Climate Change Knowledge Portal, CMIP6 ensemble median (NASA NEX-GDDP-CMIP6), 0.25-degree grid",
+ "license": "CC BY 4.0"
+}

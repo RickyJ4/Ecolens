@@ -1,19 +1,26 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>EcoLens - 3D Environmental Monitoring</title>
 
-    <!-- MapLibre GL JS v5.x -->
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css">
-    <script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js"></script>
+    <!-- Brand typeface (same as the pitch deck) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- media="print" until loaded: a slow font service must not hold up the page -->
+    <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400..800;1,400..800&display=swap">
 
-    <!-- COG Protocol for raster/NDVI display -->
-    <script src="https://unpkg.com/maplibre-cog-protocol@1.1.0/dist/index.js"></script>
+    <!-- MapLibre GL JS 5.1.0, served with the app: a blocked CDN left the page blank -->
+    <link rel="stylesheet" href="vendor/maplibre-gl-5.1.0.css">
+    <script src="vendor/maplibre-gl-5.1.0.js"></script>
+    <script src="js/map-guard.js?v=g94"></script>
+
+    <!-- GeoTIFF reader: windows of cloud-optimised scenes (Sentinel-2, Landsat, Copernicus DEM) read in the browser for measured change and terrain screening -->
+    <script defer src="vendor/geotiff-2.1.3.js"></script>
 
     <!-- EcoLens Styles -->
-    <link rel="stylesheet" href="css/map-styles.css?v=g27">
+    <link rel="stylesheet" href="css/map-styles.css?v=g94">
 
     <!-- Simulation / focus-area panels (unchanged) -->
     <style>
@@ -260,6 +267,8 @@
         .layer-legend-gradient { height: 8px; border-radius: 4px; }
         .layer-legend-labels { display: flex; justify-content: space-between;
             font-size: 10px; color: rgba(255,255,255,0.6); margin-top: 3px; }
+        .layer-legend-note { font-size: 10.5px; line-height: 1.45;
+            color: rgba(255,255,255,0.62); margin-bottom: 7px; }
         .layer-legend-swatches { display: flex; gap: 3px; flex-wrap: wrap; }
         .layer-legend-swatches .legend-swatch { flex: 1; padding: 3px 0;
             font-size: 9px; text-align: center; color: #fff; border-radius: 3px;
@@ -639,6 +648,11 @@
         .atlas-card-gap { border-color: rgba(245,158,11,0.3); background: rgba(245,158,11,0.05); }
         .atlas-card-insight { border-color: rgba(0,180,216,0.3); }
         .atlas-card-done { border-color: rgba(34,197,94,0.3); }
+        .atlas-card ul, .atm-answer ul { margin: 4px 0 6px; padding-left: 16px; }
+        .atlas-card li, .atm-answer li { margin: 2px 0; }
+        .atlas-card li a, .atm-answer li a { color: #58d8ff; text-decoration: none; }
+        .atlas-more { margin-top: 6px; }
+        .atlas-more summary { cursor: pointer; color: #58d8ff; font-size: 10.5px; }
         .atlas-downloads a { color: #58d8ff; text-decoration: none; font-size: 10.5px; }
         .atlas-layers { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
         .atlas-layer-row { display: flex; align-items: center; gap: 8px; width: 100%;
@@ -668,15 +682,20 @@
     </style>
 
     <!-- Paper & Ink editorial theme — loads last, wins the cascade -->
-    <link rel="stylesheet" href="css/paper-theme.css?v=g27">
+    <link rel="stylesheet" href="css/paper-theme.css?v=g94">
+    <!-- EcoLens UI: masthead, rail, Places in 3D, event cards, phone layout -->
+    <link rel="stylesheet" href="css/ecolens-ui.css?v=g94">
+    <link rel="stylesheet" href="css/eo-ui.css?v=g94">
+    <link rel="stylesheet" href="css/map-voice.css?v=g94">
+    <link rel="stylesheet" href="css/side-panel.css?v=g94">
 </head>
 <body>
     <!-- Loading Overlay -->
     <div id="loading-overlay">
         <div class="spinner-container">
             <div class="spinner"></div>
-            <div class="loading-text">Initializing EcoLens...</div>
-            <div class="loading-subtext">Loading 3D terrain and hazard data</div>
+            <div class="loading-text">Eco<b>Lens</b></div>
+            <div class="loading-subtext">Loading the live map</div>
         </div>
     </div>
 
@@ -699,8 +718,8 @@
                 <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
             </svg>
             <div class="alerts-header-text">
-                <div class="alerts-header-title">Event Queue</div>
-                <div class="alerts-header-sub" id="alerts-subtitle">Monitoring source-backed signals</div>
+                <div class="alerts-header-title">What's happening</div>
+                <div class="alerts-header-sub" id="alerts-subtitle">Reading the live feeds…</div>
             </div>
             <span class="alerts-count-badge" id="alerts-count">0</span>
         </div>
@@ -752,8 +771,8 @@
                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.35;">
                     <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor"/>
                 </svg>
-                <div class="drawer-selected-empty-title">No feature selected</div>
-                <div class="drawer-selected-empty-hint">Click any hazard on the map and its full intelligence brief will load here.</div>
+                <div class="drawer-selected-empty-title">Nothing selected yet</div>
+                <div class="drawer-selected-empty-hint">Tap anything on the map, a fire, a quake, an alert area, and its full brief opens here.</div>
             </div>
             <div class="drawer-selected-content" id="drawer-selected-content" style="display:none;"></div>
         </div>
@@ -864,6 +883,37 @@
                                         title="Swipe-compare live fires against the archived previous week">
                                     ⇔ Compare with last week (archive)
                                 </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Mapped fire perimeters (NIFC/WFIGS, US only) -->
+                    <div class="layer-toggle-wrap" data-layer="fireperimeters"
+                         style="--pill-from:#B2182B; --pill-to:#67001F;">
+                        <div class="layer-toggle">
+                            <input type="checkbox" id="toggle-fireperimeters">
+                            <label for="toggle-fireperimeters" class="pill-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M3 13c2-1 4-1 6 1s4 3 6 1 4-3 6-1"/><path d="M4 18h16"/><path d="M8 9c1-2 3-3 4-6 1 3 3 4 4 6"/>
+                                </svg>
+                            </label>
+                            <div class="pill-title">Fire perimeters</div>
+                            <div class="pill-subtitle"><span id="count-fireperimeters">--</span> mapped · NIFC</div>
+                            <label for="toggle-fireperimeters" class="pill-switch"></label>
+                            <button class="layer-expand" type="button" data-expand>
+                                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 4.5l3 3 3-3z"/></svg>
+                            </button>
+                        </div>
+                        <div class="layer-legend">
+                            <div class="layer-legend-title">Surveyed fire edge</div>
+                            <div class="layer-legend-note">
+                                The perimeter incident crews last mapped, from the
+                                interagency WFIGS feed. A FIRMS dot is one hot
+                                satellite pixel; this is where the fire reached.
+                                United States and territories only.
+                            </div>
+                            <div class="layer-legend-swatches">
+                                <span class="legend-swatch" style="background:#8E1B12;">Mapped perimeter</span>
                             </div>
                         </div>
                     </div>
@@ -979,7 +1029,7 @@
                                 </svg>
                             </label>
                             <div class="pill-title">Floods</div>
-                            <div class="pill-subtitle"><span id="count-floods">--</span> gauges · NOAA</div>
+                            <div class="pill-subtitle"><span id="count-floods">--</span> alert areas · NWS</div>
                             <label for="toggle-floods" class="pill-switch"></label>
                             <button class="layer-expand" type="button" data-expand>
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 4.5l3 3 3-3z"/></svg>
@@ -1016,7 +1066,7 @@
                                 </svg>
                             </label>
                             <div class="pill-title">Drought</div>
-                            <div class="pill-subtitle"><span id="count-drought">--</span> zones · USDM</div>
+                            <div class="pill-subtitle"><span id="count-drought">--</span> classes · USDM</div>
                             <label for="toggle-drought" class="pill-switch"></label>
                             <button class="layer-expand" type="button" data-expand>
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 4.5l3 3 3-3z"/></svg>
@@ -1286,7 +1336,7 @@
                             <div class="layer-legend-title">Measured sea surface temperature (°C)</div>
                             <div class="layer-legend-gradient" style="background:linear-gradient(to right,#0c4a6e,#38bdf8,#cbd5e1,#fde68a,#f97316,#7f1d1d);"></div>
                             <div class="layer-legend-labels"><span>0</span><span>32</span></div>
-                            <div style="font-size:10px;color:#8C8574;line-height:1.45;margin-top:6px;">Open-Meteo Marine current reading. No anomaly is shown: EcoLens holds no climatology baseline. NOAA OISST v2.1 1991–2020 daily climatology would answer whether a reading is unusual.</div>
+                            <div style="font-size:10px;color:#6C8072;line-height:1.45;margin-top:6px;">Open-Meteo Marine current reading. No anomaly is shown: EcoLens holds no climatology baseline. NOAA OISST v2.1 1991–2020 daily climatology would answer whether a reading is unusual.</div>
                             <div class="layer-opacity-row">
                                 <label>Opacity <span id="opacity-val-sst">55%</span></label>
                                 <input type="range" id="opacity-sst" min="0" max="100" value="55" data-intel="sst">
@@ -1313,7 +1363,7 @@
                          A dozen markers worldwide, not a heat map — this answers
                          "who was affected", which no hazard feed does on its own. -->
                     <div class="layer-toggle-wrap" data-intel="impacts"
-                         style="--pill-from:#232019; --pill-to:#5B564A;">
+                         style="--pill-from:#1A2B1F; --pill-to:#4F6454;">
                         <div class="layer-toggle">
                             <input type="checkbox" id="toggle-impacts" checked>
                             <label for="toggle-impacts" class="pill-icon">
@@ -1334,7 +1384,7 @@
                          invented. Default OFF and lazy: one flood footprint is
                          ~450 KB, so nothing is fetched until this is switched on. -->
                     <div class="layer-toggle-wrap" data-intel="affected"
-                         style="--pill-from:#2B5A73; --pill-to:#1B3B4C;">
+                         style="--pill-from:#2B6B45; --pill-to:#1B3B4C;">
                         <div class="layer-toggle">
                             <input type="checkbox" id="toggle-affected">
                             <label for="toggle-affected" class="pill-icon">
@@ -1494,17 +1544,17 @@
     <div id="basemap-popover" class="basemap-popover">
         <div class="basemap-popover-title">Basemap</div>
         <div class="basemap-grid">
-            <button class="basemap-btn active" data-style="liberty" title="EcoLens Paper — the house cartography">
-                <div class="basemap-preview" style="background: linear-gradient(135deg, #F2EFE4, #D9D2BF);"></div>
-                <span>Paper</span>
+            <button class="basemap-btn active" data-style="liberty" title="EcoLens Light — the house map">
+                <div class="basemap-preview" style="background: linear-gradient(135deg, #F4FAF0, #BCDDE4);"></div>
+                <span>Map</span>
             </button>
             <button class="basemap-btn" data-style="bright" title="Bright">
                 <div class="basemap-preview" style="background: linear-gradient(135deg, #f0f0f0, #d4e6f1);"></div>
-                <span>Bright</span>
+                <span>Streets</span>
             </button>
-            <button class="basemap-btn" data-style="positron" title="Dark">
-                <div class="basemap-preview" style="background: linear-gradient(135deg, #2c3e50, #1a252f);"></div>
-                <span>Dark</span>
+            <button class="basemap-btn" data-style="positron" title="Plain grey">
+                <div class="basemap-preview" style="background: linear-gradient(135deg, #f3f3f3, #d9dde2);"></div>
+                <span>Grey</span>
             </button>
             <button class="basemap-btn" data-style="satellite" title="Satellite">
                 <div class="basemap-preview" style="background: linear-gradient(135deg, #1a3a1a, #2d5016);"></div>
@@ -1541,7 +1591,7 @@
         <button class="stat-cell" data-stat="floods" type="button">
             <div class="stat-label"><span class="stat-dot" style="background:#3B82F6;display:inline-block;"></span>Floods</div>
             <div class="stat-value" id="stat-floods">--</div>
-            <div class="stat-delta neutral">gauges reporting</div>
+            <div class="stat-delta neutral">NWS alert areas</div>
             <svg class="stat-cell-chevron" width="10" height="10" viewBox="0 0 12 12" fill="currentColor"><path d="M3 4.5l3 3 3-3z"/></svg>
             <div class="stat-dropdown" id="dropdown-floods"></div>
         </button>
@@ -1691,7 +1741,7 @@
 
     <!-- Custom attribution -->
     <div id="custom-attribution" class="custom-attribution">
-        EcoLens | Data: NASA FIRMS, NOAA, USDM, GLIMS, USGS, Open-Meteo | Tiles: OpenFreeMap
+        Data: NASA FIRMS · USGS · GDACS · NOAA · Open-Meteo · BC Wildfire Service · NRCan · World Bank CCKP · GeoNames · Map: OpenFreeMap, © OpenStreetMap
     </div>
 
     <!-- Runtime config -->
@@ -1914,6 +1964,70 @@
 
             const statsState = { fires: 0, quakes: 0, floods: 0, aq: 0, volc: 0, drought: 0 };
 
+            // ─── Plain language for the event cards ───
+            // A 12-year-old should get the card at a glance; the full
+            // record stays one tap away (Details). Every comparison names
+            // its reference scale.
+            const nearName = (lat, lng) => {
+                try {
+                    if (window.AnomalyDesk && window.AnomalyDesk.regionLabel) return window.AnomalyDesk.regionLabel(lat, lng);
+                } catch (e) { /* fall through */ }
+                return `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(1)}°${lng >= 0 ? 'E' : 'W'}`;
+            };
+            // Michigan Tech UPSeis magnitude scale
+            const quakeWords = (m) => m >= 8 ? 'a great earthquake, which can destroy communities near its centre'
+                : m >= 7 ? 'a major earthquake, which can cause serious damage'
+                : m >= 6.1 ? 'strong enough to cause a lot of damage in crowded areas'
+                : m >= 5.5 ? 'enough to cause slight damage to buildings'
+                : 'often felt, usually with only minor damage';
+            const AQI_WORD = (v) => v <= 50 ? 'good' : v <= 100 ? 'moderate' : v <= 150 ? 'unhealthy for sensitive groups'
+                : v <= 200 ? 'unhealthy' : v <= 300 ? 'very unhealthy' : 'hazardous';
+            const USDM = { D0: 'abnormally dry', D1: 'moderate drought', D2: 'severe drought', D3: 'extreme drought', D4: 'exceptional drought' };
+            const plainify = (a) => {
+                const o = { ...a };
+                try {
+                    if (a.type === 'wildfire') {
+                        const frp = Number((a.desc.match(/([\d.]+) MW/) || [])[1]) || 0;
+                        o.plainTitle = 'Fire seen from space';
+                        o.plainLoc = nearName(a.lat, a.lng);
+                        o.plain = `A satellite measured <b>${frp.toFixed(0)} MW</b> of heat here, the strongest reading in this area in the window. One dot is one hot spot, not the fire's full size.`;
+                    } else if (a.type === 'quake') {
+                        const m = Number((a.title.match(/M([\d.]+)/) || [])[1]) || 0;
+                        o.plainTitle = `Magnitude ${m.toFixed(1)} earthquake`;
+                        o.plainLoc = a.loc;
+                        const depth = (a.desc.match(/depth (\d+) km/) || [])[1];
+                        o.plain = `On the Michigan Tech scale that is ${quakeWords(m)}.` +
+                            (depth ? ` It started ${depth} km underground.` : '') +
+                            (/tsunami/.test(a.desc) ? ' USGS marks it as an ocean quake where a tsunami is possible. That is not a warning: check your national tsunami centre.' : '');
+                    } else if (a.type === 'volcano') {
+                        o.plainTitle = `${a.title} volcano`;
+                        o.plainLoc = a.loc;
+                        o.plain = `Alert level: <b>${esc(a.status)}</b>, as reported by the Smithsonian Global Volcanism Program.`;
+                    } else if (a.type === 'gdacs') {
+                        const lvl = a.confidence;
+                        const kind = a.title.split(' — ')[0];
+                        o.plainTitle = `${kind}${a.loc && a.loc !== 'International' ? ': ' + a.loc.split(' · ')[0] : ''}`;
+                        o.plainLoc = (a.loc.split(' · ')[1]) || a.loc;
+                        o.plain = `The UN/EU disaster-alert system GDACS rates this <b>${esc(lvl)}</b>, ${lvl === 'Red' ? 'its highest alert level' : 'its middle alert level'}.`;
+                    } else if (a.type === 'flood') {
+                        o.plainTitle = a.title;
+                        o.plainLoc = a.loc;
+                        o.plain = esc(String(a.desc || '').slice(0, 180)) + (String(a.desc || '').length > 180 ? '…' : '');
+                    } else if (a.type === 'drought') {
+                        const cat = (a.status.match(/D[0-4]/) || [])[0];
+                        o.plainTitle = cat ? `${USDM[cat][0].toUpperCase()}${USDM[cat].slice(1)} (${cat})` : a.title;
+                        o.plainLoc = a.loc;
+                        o.plain = 'From the weekly US Drought Monitor map.';
+                    } else if (a.type === 'airquality') {
+                        const v = Number((a.title.match(/(\d+)/) || [])[1]) || 0;
+                        o.plainTitle = `Air quality ${v}: ${AQI_WORD(v)}`;
+                        o.plainLoc = nearName(a.lat, a.lng);
+                        o.plain = 'On the US EPA Air Quality Index. Above 100, people with heart or lung conditions should take care outdoors.';
+                    }
+                } catch (e) { /* keep the source wording */ }
+                return o;
+            };
+
             const buildAlerts = () => {
                 const map = window.ecoMap;
                 if (!map || !map.getSource) return;
@@ -1956,10 +2070,9 @@
                                 source: 'NASA FIRMS VIIRS',
                                 confidence: p.confidence || 'unrated',
                                 status: 'live detection',
-                                desc: `${frp.toFixed(1)} MW fire radiative power. Verify wind, humidity, fuels, and nearby communities before publication.`,
-                                drivers: 'heat anomaly, dry fuels, wind exposure',
-                                forecast: 'Spread risk rises if winds increase or relative humidity drops below local seasonal norms.',
+                                desc: `A satellite measured ${frp.toFixed(1)} MW of heat here.`,
                                 scenarioRadiusKm: frp > 200 ? 30 : frp > 80 ? 18 : 8,
+                                frp,
                                 time: date,
                                 lat, lng, zoom: 11,
                             });
@@ -1998,6 +2111,7 @@
                                 drivers: 'tectonic rupture, not weather-driven',
                                 forecast: 'Aftershock monitoring and exposure mapping are more useful here than weather anomaly analysis.',
                                 scenarioRadiusKm: mag >= 6 ? 150 : mag >= 5 ? 90 : mag >= 4 ? 45 : 20,
+                                mag, depth: c[2] || 0,
                                 time: p.time ? new Date(p.time) : null,
                                 lat: c[1], lng: c[0], zoom: 7,
                             });
@@ -2083,6 +2197,7 @@
                                 scenarioRadiusKm: sev === 'critical' ? 120 : 60,
                                 time: p.from_date ? new Date(p.from_date) : null,
                                 lat: c[1], lng: c[0], zoom: 6,
+                                gdacs: { type: p.event_type, id: p.event_id, episode: p.episode_id, url: p.url },
                             });
                         });
                     }
@@ -2199,7 +2314,7 @@
 
                 // Sort by severity rank, then recency
                 const sevRank = { critical: 3, high: 2, medium: 1, info: 0 };
-                const enrichedAlerts = addNearbyPattern(alerts.map(attachEventIntel));
+                const enrichedAlerts = addNearbyPattern(alerts.map(attachEventIntel)).map(plainify);
                 enrichedAlerts.sort((a,b) => {
                     const s = (sevRank[b.sev]||0) - (sevRank[a.sev]||0);
                     if (s !== 0) return s;
@@ -2317,7 +2432,7 @@
                     ${barRow('Minor', sev.minor, maxF, '#60A5FA')}
                     ${barRow('Action', sev.action, maxF, '#93C5FD')}
                     ${barRow('Normal', sev.normal, maxF, '#6b7280')}
-                    <div class="dropdown-summary"><b>${floods.length}</b> stream gauges reporting · updates every 15 min</div>`;
+                    <div class="dropdown-summary"><b>${floods.length}</b> active NWS flood alert areas · updates every 15 min</div>`;
 
                 // AIR QUALITY — AQI bucket distribution
                 const aq = getFeatures('airquality-source');
@@ -2405,12 +2520,18 @@
                         return acc;
                     }, {})).sort((a,b) => b[1] - a[1])[0][0]
                     : 'none';
-                alertSummary.innerHTML = `
-                    <div><div class="intel-kpi-label">Window</div><div class="intel-kpi-value">${windowLabel(hours)}</div></div>
-                    <div><div class="intel-kpi-label">Comparison</div><div class="intel-kpi-value">${delta >= 0 ? '+' : ''}${delta} vs previous</div></div>
-                    <div><div class="intel-kpi-label">Weather linked</div><div class="intel-kpi-value">${weatherCount}/${currentAlerts.length}</div></div>
-                    <div><div class="intel-kpi-label">Primary pattern</div><div class="intel-kpi-value">${esc(typePattern(topType))}</div></div>
-                `;
+                // One plain sentence: how many, compared with the window
+                // before, and what most of them are.
+                const typeWord = { wildfire: 'fires', quake: 'earthquakes', volcano: 'volcanoes',
+                    flood: 'flood alerts', drought: 'drought areas', airquality: 'air-quality readings',
+                    gdacs: 'disaster alerts' }[topType] || 'events';
+                const prev = previousAlerts.length;
+                const cmp = prev === 0 ? ''
+                    : delta === 0 ? ', the same number as the window before'
+                    : `, ${Math.abs(delta)} ${delta > 0 ? 'more' : 'fewer'} than the window before`;
+                alertSummary.innerHTML = currentAlerts.length
+                    ? `<p class="ev-sum"><b>${currentAlerts.length} big event${currentAlerts.length === 1 ? '' : 's'}</b> in ${windowLabel(hours).toLowerCase()}${cmp}. Most are ${esc(typeWord)}.</p>`
+                    : `<p class="ev-sum">Nothing big in ${windowLabel(hours).toLowerCase()} on the layers EcoLens loads.</p>`;
             };
 
             /**
@@ -2433,12 +2554,6 @@
             const analyzeAlert = (a) => {
                 if (typeof FocusArea !== 'undefined' && FocusArea.analyzePoint && a?.lat != null && a?.lng != null) {
                     FocusArea.analyzePoint({ lat: a.lat, lng: a.lng });
-                }
-            };
-
-            const openInsights = (a) => {
-                if (window.EcoLensBridge) {
-                    window.EcoLensBridge.sendToFlutter('openEventInsights', a);
                 }
             };
 
@@ -2484,40 +2599,34 @@
                     hours: context.hours || windowHours(),
                 });
                 if (alerts.length === 0) {
-                    alertBody.innerHTML = '<div class="alerts-empty">No events in the selected time window. Try Month or Year, or inspect static risk layers.</div>';
+                    alertBody.innerHTML = '<div class="alerts-empty">Nothing big in this time window on the layers EcoLens loads. Widen the window on the Ask bar to look further back.</div>';
                     return;
                 }
+                const KIND = { wildfire: 'Fire', quake: 'Earthquake', volcano: 'Volcano', flood: 'Flood',
+                    drought: 'Drought', airquality: 'Air quality', gdacs: 'Disaster alert' };
+                const SEV_WORD = { critical: 'Severe', high: 'High', medium: 'Moderate', info: 'Low' };
+                const allCount = (context.currentAlerts || alerts).length;
                 alertBody.innerHTML = alerts.map((a, i) => `
-                    <div class="alert-card" data-idx="${i}" style="--alert-color:${a.color};--alert-color-bg:${a.colorBg};">
-                        <div class="alert-card-top">
-                            <div class="alert-card-icon">${ICONS[a.type] || ''}</div>
-                            <div class="alert-card-title">${esc(a.title)}</div>
-                            <span class="alert-sev ${esc(a.sev)}">${esc(a.sev)}</span>
+                    <div class="alert-card ev-card" data-idx="${i}" style="--alert-color:${a.color};--alert-color-bg:${a.colorBg};">
+                        <div class="ev-top">
+                            <span class="ev-ico">${ICONS[a.type] || ICONS.flood}</span>
+                            <span class="ev-kind">${esc(KIND[a.type] || 'Event')}</span>
+                            <span class="ev-sev ${esc(a.sev)}" title="EcoLens priority, from the size of the reading">${esc(SEV_WORD[a.sev] || a.sev)}</span>
+                            ${a.time ? `<span class="ev-time">${timeAgo(a.time)}</span>` : ''}
                         </div>
-                        <div class="alert-card-loc">${esc(a.loc)}</div>
-                        <div class="alert-card-desc">${esc(a.desc)}</div>
-                        <div class="alert-card-intel">
-                            <b>Drivers:</b> ${esc(a.drivers)}<br>
-                            <b>Pattern:</b> ${esc(a.pattern)}<br>
-                            <b>Forecast cue:</b> ${esc(a.forecast)}<br>
-                            <b>Extent:</b> not published for this event. EcoLens does not draw a radius of its own — switch on &ldquo;Areas affected&rdquo; for the footprints GDACS publishes.
+                        <div class="alert-card-title ev-title">${esc(a.plainTitle || a.title)}</div>
+                        <div class="alert-card-loc ev-loc">${esc(a.plainLoc || a.loc)}</div>
+                        ${a.plain ? `<div class="ev-plain">${a.plain}</div>` : ''}
+                        <div class="ev-foot">
+                            <span class="ev-src">Source: ${esc(a.source || 'not given')}</span>
+                            <span class="ev-actions">
+                                <button class="alert-card-action ev-go" type="button" data-action="locate">Show on map</button>
+                            </span>
                         </div>
-                        <div class="alert-card-meta">
-                            <span class="alert-meta-chip">${esc(a.source || 'source pending')}</span>
-                            <span class="alert-meta-chip">${esc(a.confidence || 'confidence pending')}</span>
-                            <span class="alert-meta-chip">${a.weatherLinked ? 'weather-linked' : 'non-weather driver'}</span>
-                            <span class="alert-meta-chip">${esc(a.id || 'event id pending')}</span>
-                        </div>
-                        <div class="alert-card-actions">
-                            <button class="alert-card-action" type="button" data-action="locate">Locate</button>
-                            <button class="alert-card-action" type="button" data-action="insights">Intel</button>
-                            <button class="alert-card-action" type="button" data-action="analyze">Analyze</button>
-                            <button class="alert-card-action" type="button" data-action="simulate">Sim</button>
-                            <button class="alert-card-action" type="button" data-action="copy">ID</button>
-                        </div>
-                        ${a.time ? `<div class="alert-card-time">${timeAgo(a.time)}</div>` : ''}
                     </div>
-                `).join('');
+                `).join('') + (allCount > alerts.length
+                    ? `<div class="ev-more">Showing the ${alerts.length} biggest of ${allCount}. Change the time window on the Ask bar to see more or fewer.</div>`
+                    : '');
 
                 // Wire click → flyTo location
                 const locateAlert = (a) => {
@@ -2555,6 +2664,8 @@
                             // Build a synthetic 'feature properties' object from the queue card
                             const synthProps = {
                                 frp: a.frp, mag: a.mag, magnitude: a.mag, depth_km: a.depth,
+                                time: a.time ? a.time.getTime() : null,
+                                name: a.type === 'volcano' ? a.title : undefined,
                                 place: a.loc, confidence: a.confidence, satellite: a.source,
                                 event: a.title, headline: a.desc, severity: a.sev,
                                 acq_date: a.time ? a.time.toISOString().split('T')[0] : '',
@@ -2566,6 +2677,12 @@
                         }
                     }
                 };
+
+                // The Today tour reads the same list, in the same plain words.
+                window.EcoLensCurrentAlerts = context.currentAlerts || alerts;
+                window.EcoLensRenderedAlerts = alerts;
+                window.EcoLensLocateAlert = locateAlert;
+                try { document.dispatchEvent(new CustomEvent('ecolens:alerts')); } catch (e) { /* old engines */ }
 
                 alertBody.querySelectorAll('.alert-card').forEach(card => {
                     card.addEventListener('click', (event) => {
@@ -2581,11 +2698,6 @@
                             if (!a) return;
                             if (btn.dataset.action === 'locate') {
                                 locateAlert(a);
-                                return;
-                            }
-                            if (btn.dataset.action === 'insights') {
-                                locateAlert(a);
-                                openInsights(a);
                                 return;
                             }
                             if (btn.dataset.action === 'analyze') {
@@ -2612,16 +2724,17 @@
                     });
                 });
 
-                const critCount = alerts.filter(a => a.sev === 'critical').length;
-                alertSub.textContent = critCount > 0
-                    ? `${critCount} critical - ${alerts.length - critCount} other - ${windowLabel(context.hours || windowHours())}`
-                    : `${alerts.length} events tracked - ${windowLabel(context.hours || windowHours())}`;
+                // Same population as the badge (all events in the window),
+                // not just the cards drawn — the two used to disagree.
+                const inWin = context.currentAlerts || alerts;
+                const severe = inWin.filter(a => a.sev === 'critical').length;
+                alertSub.textContent = `${windowLabel(context.hours || windowHours())} · ${inWin.length} event${inWin.length === 1 ? '' : 's'}` +
+                    (severe ? ` · ${severe} severe` : '');
             };
 
             window.EcoLensEventIntelligence = {
                 refresh: buildAlerts,
                 analyze: analyzeAlert,
-                openInsights,
                 simulate: simulateAlert,
                 clearImpactRadius,
             };
@@ -2632,7 +2745,9 @@
                 const now = new Date();
                 const hh = now.getUTCHours().toString().padStart(2,'0');
                 const mm = now.getUTCMinutes().toString().padStart(2,'0');
-                headerMeta.textContent = `Live - Last update ${hh}:${mm} UTC - FIRMS + USGS + NOAA + Open-Meteo`;
+                headerMeta.textContent = `Live · updated ${hh}:${mm} UTC`;
+                const live = document.getElementById('mh-live');
+                if (live) live.title = 'Live feeds: NASA FIRMS fires, USGS earthquakes, GDACS disaster alerts, NOAA/NWS alerts (US), Open-Meteo weather and air quality';
             };
             refreshHeader();
             setInterval(refreshHeader, 60000);
@@ -2641,6 +2756,7 @@
             let _targetMarker = null;
             window.ecolensFlyTo = function (lat, lng, zoom, label, opts) {
                 if (!window.ecoMap) { setTimeout(() => window.ecolensFlyTo(lat, lng, zoom, label, opts), 500); return; }
+                window.__ecolensShellFlew = true; // the start screen must not fly away again
                 window.ecoMap.flyTo({
                     center: [lng, lat],
                     zoom: zoom || 9,
@@ -2650,7 +2766,7 @@
                 });
 
                 // Optional: switch named layer pills on for the arrival, so a
-                // "View on map" from Environmental News lands with the
+                // "View on map" from a story page lands with the
                 // published impact markers and affected areas already showing.
                 // Same code path as a user tap, so lazy layers load themselves.
                 const wanted = (opts && Array.isArray(opts.layers)) ? opts.layers : [];
@@ -2679,11 +2795,10 @@
                         const popup = new maplibregl.Popup({ closeButton: true, offset: 18, maxWidth: '260px' })
                             .setLngLat([lng, lat])
                             .setHTML(
-                                `<div style="font-family:Inter,sans-serif;color:#fff;">
-                                    <div style="font-size:11px;opacity:0.5;letter-spacing:0.5px;text-transform:uppercase;">Target from dashboard</div>
-                                    <div style="font-size:14px;font-weight:700;margin:4px 0;">${label}</div>
+                                `<div style="font-family:var(--sans, sans-serif);color:var(--ink, #1F5B34);">
+                                    <div style="font-size:14px;font-weight:700;margin:4px 0;">${String(label).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</div>
                                     <div style="font-size:11px;opacity:0.7;">${lat.toFixed(4)}°, ${lng.toFixed(4)}°</div>
-                                    <div style="font-size:10px;opacity:0.55;margin-top:6px;line-height:1.35;">If no live hazard pixels appear here, the feed may be seasonal — this is still the archived threat location.</div>
+                                    <div style="font-size:11px;opacity:0.7;margin-top:6px;line-height:1.35;">If nothing is marked here, none of the live feeds shows anything here right now.</div>
                                 </div>`
                             )
                             .addTo(window.ecoMap);
@@ -2723,9 +2838,26 @@
                     }
                 }
                 const zoom = Number(d.zoom);
-                window.ecolensFlyTo(lat, lng, Number.isFinite(zoom) ? zoom : undefined, d.label, {
-                    layers: Array.isArray(d.layers) ? d.layers : [],
-                });
+                if (!d.flown) {
+                    window.ecolensFlyTo(lat, lng, Number.isFinite(zoom) ? zoom : undefined, d.label, {
+                        layers: Array.isArray(d.layers) ? d.layers : [],
+                    });
+                }
+                // The shell can ask for more than a camera move: an event to
+                // open in Understand, or the Explore comparison for a place.
+                const openStep = () => {
+                    if (!window.Understand || !window.Understand.isReady()) { setTimeout(openStep, 400); return; }
+                    if (d.event && d.event.id) {
+                        window.Understand.open({ type: d.event.type, id: String(d.event.id), episode: d.event.episode || undefined });
+                    } else if (d.explore) {
+                        window.Understand.openPlace({ lon: lng, lat: lat, name: d.label || 'this place' });
+                        setTimeout(() => window.Understand.goStep(2), 900);
+                    } else if (d.label) {
+                        // the panel follows the map to the named place
+                        window.Understand.openPlace({ lon: lng, lat: lat, name: d.label });
+                    }
+                };
+                if (d.event || d.explore || d.label) openStep();
                 if (nonce !== null) ackFly(nonce);
             };
             window.__ecolensHandleFly = handleFlyRequest;
@@ -2864,33 +2996,68 @@
     </script>
 
     <!-- JavaScript Modules -->
-    <script src="js/flutter-bridge.js?v=g27"></script>
-    <script src="js/data-fetchers.js?v=g27"></script>
-    <script src="js/hazard-layers.js?v=g27"></script>
-    <script src="js/intelligence-layers.js?v=g27"></script>
-    <script src="js/event-intelligence.js?v=g27"></script>
-    <script src="js/historical-event-evidence.js?v=g27"></script>
-    <script src="js/event-simulations.js?v=g27"></script>
-    <script src="js/event-catalog-ui.js?v=g27"></script>
-    <script src="js/in-map-simulation.js?v=g27"></script>
-    <script src="js/focus-area.js?v=g27"></script>
-    <script src="js/story-pins.js?v=g27"></script>
+    <script src="js/gazetteer.js?v=g94"></script>
+    <script src="js/flutter-bridge.js?v=g94"></script>
+    <script src="js/data-fetchers.js?v=g94"></script>
+    <script src="js/hazard-layers.js?v=g94"></script>
+    <script src="js/intelligence-layers.js?v=g94"></script>
+    <script src="js/event-intelligence.js?v=g94"></script>
+    <script src="js/historical-event-evidence.js?v=g94"></script>
+    <script src="js/event-simulations.js?v=g94"></script>
+    <script src="js/event-catalog-ui.js?v=g94"></script>
+    <script src="js/in-map-simulation.js?v=g94"></script>
+    <script src="js/focus-area.js?v=g94"></script>
+    <script src="js/story-pins.js?v=g94"></script>
     <!-- Remember / Reason / Report modules (before map-core, which inits them) -->
-    <script src="js/chrome-shell.js?v=g27"></script>
-    <script src="js/spatial-stats.js?v=g27"></script>
-    <script src="js/history-archive.js?v=g27"></script>
-    <script src="js/atlas-bridge.js?v=g27"></script>
-    <script src="js/ask-the-map.js?v=g27"></script>
-    <script src="js/atlas-dock.js?v=g27"></script>
-    <script src="js/permalink.js?v=g27"></script>
-    <script src="js/map-card.js?v=g27"></script>
-    <script src="js/time-playback.js?v=g27"></script>
-    <script src="js/swipe-compare.js?v=g27"></script>
-    <script src="js/anomaly-desk.js?v=g27"></script>
-    <script src="js/bivariate.js?v=g27"></script>
-    <script src="js/map-annotations.js?v=g27"></script>
-    <script src="js/paper-basemap.js?v=g27"></script>
-    <script src="js/map-core.js?v=g27"></script>
-    <script src="js/filter-controls.js?v=g27"></script>
+    <script src="js/chrome-shell.js?v=g94"></script>
+    <script src="js/spatial-stats.js?v=g94"></script>
+    <script src="js/history-archive.js?v=g94"></script>
+    <script src="js/atlas-bridge.js?v=g94"></script>
+    <script src="js/ask-the-map.js?v=g94"></script>
+    <script src="js/atlas-dock.js?v=g94"></script>
+    <script src="js/permalink.js?v=g94"></script>
+    <script src="js/map-card.js?v=g94"></script>
+    <script src="js/time-playback.js?v=g94"></script>
+    <script src="js/swipe-compare.js?v=g94"></script>
+    <script src="js/anomaly-desk.js?v=g94"></script>
+    <script src="js/bivariate.js?v=g94"></script>
+    <script src="js/map-annotations.js?v=g94"></script>
+    <script src="js/paper-basemap.js?v=g94"></script>
+    <script src="js/basemap-picker.js?v=g94"></script>
+    <script src="js/species-view.js?v=g94"></script>
+    <script src="js/weather-links.js?v=g94"></script>
+    <script src="js/quake-detail.js?v=g94"></script>
+    <script src="js/world-hazards.js?v=g94"></script>
+    <script src="js/climate-outlook.js?v=g94"></script>
+    <script src="js/scenes.js?v=g94"></script>
+    <script src="js/map-extras.js?v=g94"></script>
+    <script src="js/hazard-legend.js?v=g94"></script>
+    <script src="js/today-tour.js?v=g94"></script>
+    <!-- Understand / Explore / Explain / Investigate: one event and place record, Earth observation on every event -->
+    <script src="js/eo-catalog.js?v=g94"></script>
+    <script src="js/eo-layers.js?v=g94"></script>
+    <script src="js/eo-swipe.js?v=g94"></script>
+    <script src="js/eo-change.js?v=g94"></script>
+    <script src="js/event-record.js?v=g94"></script>
+    <script src="js/osm-infra.js?v=g94"></script>
+    <script src="js/storm-history.js?v=g94"></script>
+    <script src="js/wildlife-lens.js?v=g94"></script>
+    <script src="js/country-lens.js?v=g94"></script>
+    <script src="js/terrain-lens.js?v=g94"></script>
+    <script src="js/place-change.js?v=g94"></script>
+    <script src="js/then-view.js?v=g94"></script>
+    <script src="js/place-record.js?v=g94"></script>
+    <script src="js/place-hazards.js?v=g94"></script>
+    <script src="js/region-watch.js?v=g94"></script>
+    <script src="js/explain-more.js?v=g94"></script>
+    <script src="js/so-what.js?v=g94"></script>
+    <script src="js/radar-read.js?v=g94"></script>
+    <script src="js/change-insight.js?v=g94"></script>
+    <script src="js/explain.js?v=g94"></script>
+    <script src="js/side-panel.js?v=g94"></script>
+    <script src="js/map-voice.js?v=g94"></script>
+    <script src="js/understand.js?v=g94"></script>
+    <script src="js/map-core.js?v=g94"></script>
+    <script src="js/filter-controls.js?v=g94"></script>
 </body>
 </html>

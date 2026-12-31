@@ -3,7 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Service for content moderation: reporting, blocking, and post management
 class ModerationService {
-  static final FirebaseFirestore _db = FirebaseFirestore.instance;
+  static late final FirebaseFirestore _db = FirebaseFirestore.instance;
   static const String _blockedUsersKey = 'blocked_user_ids';
 
   // ═══════════════════════════════════════════════════════════════

@@ -1,0 +1,83 @@
+{
+  "tilejson": "2.2.0",
+  "name": "EcoLens Vancouver lidar terrain",
+  "description": "Bare-earth elevation (CGVD2013 metres) from NRCan HRDEM 1 m lidar DTM, aggregated to 2 m (mean) and resampled (average) to 512 px Web Mercator tiles; MRDEM 30 m where no lidar; sea = 0 m.",
+  "version": "1.0.0",
+  "scheme": "xyz",
+  "tiles": [
+    "{z}/{x}/{y}.png"
+  ],
+  "bounds": [
+    -123.29,
+    49.195,
+    -122.98,
+    49.43
+  ],
+  "minzoom": 9,
+  "maxzoom": 13,
+  "tileSize": 512,
+  "encoding": "mapbox",
+  "vertical_datum": "CGVD2013 (Canadian Geodetic Vertical Datum of 2013), metres",
+  "attribution": "Elevation: NRCan HRDEM 1 m lidar + MRDEM 30 m · Open Government Licence – Canada",
+  "license": "Open Government Licence - Canada (https://open.canada.ca/en/open-government-licence-canada)",
+  "generated": "2026-10-13",
+  "generator": "ecolens/tools/scenes/build_vancouver_terrain.py",
+  "sources": [
+    {
+      "name": "HRDEM Mosaic 1 m - DTM (tile 2_3)",
+      "stac_collection": "https://datacube.services.geo.ca/stac/api/collections/hrdem-mosaic-1m",
+      "stac_item": "https://datacube.services.geo.ca/stac/api/collections/hrdem-mosaic-1m/items/2_3-mosaic-1m",
+      "asset": "dtm",
+      "href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-1m/2_3-mosaic-1m-dtm.tif",
+      "item_datetime": "2023-08-13T12:00:00Z",
+      "note": "Mosaic rule (from the collection description): where lidar projects overlap, the most recent source is used. Vertical datum CGVD2013, EPSG:3979.",
+      "lidar_projects_in_bbox": [
+        {
+          "id": "BC-Vancouver_Island_Sunshine_Coast_2018-1m",
+          "stac_item": "https://datacube.services.geo.ca/stac/api/collections/hrdem-lidar/items/BC-Vancouver_Island_Sunshine_Coast_2018-1m",
+          "item_datetime": "2019-10-01T12:00:00Z",
+          "dtm_href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-lidar/BC-Vancouver_Island_Sunshine_Coast_2018-1m-dtm.tif"
+        },
+        {
+          "id": "BC-Lower_Mainland_2016-1m",
+          "stac_item": "https://datacube.services.geo.ca/stac/api/collections/hrdem-lidar/items/BC-Lower_Mainland_2016-1m",
+          "item_datetime": "2016-09-12T12:00:00Z",
+          "dtm_href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-lidar/BC-Lower_Mainland_2016-1m-dtm.tif"
+        },
+        {
+          "id": "VILLE_BURNABY-VILLE_BURNABY-1m",
+          "stac_item": "https://datacube.services.geo.ca/stac/api/collections/hrdem-lidar/items/VILLE_BURNABY-VILLE_BURNABY-1m",
+          "item_datetime": "2015-06-10T12:00:00Z",
+          "dtm_href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-lidar/VILLE_BURNABY-VILLE_BURNABY-1m-dtm.tif"
+        },
+        {
+          "id": "VILLE_VANCOUVER-VILLE_VANCOUVER-1m",
+          "stac_item": "https://datacube.services.geo.ca/stac/api/collections/hrdem-lidar/items/VILLE_VANCOUVER-VILLE_VANCOUVER-1m",
+          "item_datetime": "2013-02-19T12:00:00Z",
+          "dtm_href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-lidar/VILLE_VANCOUVER-VILLE_VANCOUVER-1m-dtm.tif"
+        }
+      ]
+    },
+    {
+      "name": "MRDEM-30 DTM",
+      "stac_collection": "https://datacube.services.geo.ca/stac/api/collections/mrdem-30",
+      "stac_item": "https://datacube.services.geo.ca/stac/api/collections/mrdem-30/items/mrdem",
+      "asset": "dtm",
+      "href": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dtm.tif",
+      "item_datetime": "2026-06-22T12:00:00Z",
+      "note": "Used where the HRDEM mosaic has no data (e.g. upper North Shore mountains) and outside the lidar window; values <= 0 m set to 0 m (sea)."
+    },
+    {
+      "name": "BC Freshwater Atlas watershed polygons (sea mask only)",
+      "wfs_query": "https://openmaps.gov.bc.ca/geo/pub/wfs?service=WFS&version=2.0.0&request=GetFeature&typeName=WHSE_BASEMAPPING.FWA_WATERSHEDS_POLY&outputFormat=application/json&srsName=EPSG:4326&sortBy=OBJECTID&count=2000&startIndex=0&bbox=49.07,-123.34,49.46,-122.88,urn:ogc:def:crs:EPSG::4326",
+      "licence": "Open Government Licence - British Columbia",
+      "note": "Cells outside every FWA watershed polygon are sea; there, missing lidar and lidar below 3.0 m (interpolated water surfaces, foreshore) are set to 0 m."
+    }
+  ],
+  "processing": {
+    "lidar": "1 m DTM read at full resolution, 2x2 block mean to 2 m (EPSG:3979), then nan-aware 2x block-mean pyramid; each tile resampled with GDAL 'average' from the coarsest level still at least 2x finer than the tile pixel (2 m for z13)",
+    "fill": "MRDEM-30 resampled bilinear (z12-z13) or average (z9-z11) where no lidar",
+    "sea": "0 m",
+    "encoding": "height = -10000 + (R*65536 + G*256 + B) * 0.1"
+  }
+}

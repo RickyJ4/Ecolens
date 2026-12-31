@@ -22,7 +22,9 @@ const TimePlayback = (function () {
     let liveSnapshot = null;    // fires FC before history mode entered
     let playTimer = null;
     const MIN_FRAME_MS = 600;
-    const PREFETCH_AHEAD = 3;
+    const PREFETCH_AHEAD = 1;
+    let frameSeq = 0;      // the newest day asked for wins
+    let scrubTimer = null;
 
     const el = (id) => document.getElementById(id);
 
@@ -34,29 +36,30 @@ const TimePlayback = (function () {
         style.textContent = `
             #hist-toggle-btn { margin-left: 8px; }
             #hist-playback { position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%);
-                z-index: 220; display: none; align-items: center; gap: 10px;
-                background: var(--paper, #F2EFE4);
-                border: 1px solid var(--ink, #232019); border-radius: 3px; padding: 10px 14px;
+                z-index: 262; display: none; align-items: center; gap: 10px;
+                background: var(--paper, #F1F8EB);
+                border: 1px solid var(--ink, #1A2B1F); border-radius: 3px; padding: 10px 14px;
                 box-shadow: 4px 4px 0 rgba(35,32,25,0.14); font-family: system-ui, sans-serif;
                 width: min(520px, calc(100vw - 40px)); }
             #hist-playback.active { display: flex; }
+            body.replay-on #u-status, body.replay-on .hz-legend { display: none !important; }
             #hist-play { width: 32px; height: 32px; border-radius: 50%;
-                border: 1px solid var(--ink, #232019);
-                background: var(--paper-raised, #FBF9F1); color: var(--ink, #232019); cursor: pointer;
+                border: 1px solid var(--ink, #1A2B1F);
+                background: var(--paper-raised, #F8FCF5); color: var(--ink, #1A2B1F); cursor: pointer;
                 font-size: 13px; flex-shrink: 0; }
             #hist-play:hover { background: var(--paper-deep, #EAE6D6); }
             #hist-scrubber { flex: 1; height: 3px; appearance: none;
-                background: var(--rule, #D9D2BF); border-radius: 2px; outline: none; }
+                background: var(--rule, #CFE0C6); border-radius: 2px; outline: none; }
             #hist-scrubber::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px;
-                border-radius: 50%; background: var(--survey, #2B5A73); cursor: pointer;
-                border: 2px solid var(--paper, #F2EFE4); }
-            #hist-date { font-size: 11.5px; font-weight: 700; color: var(--ink, #232019);
+                border-radius: 50%; background: var(--survey, #2B6B45); cursor: pointer;
+                border: 2px solid var(--paper, #F1F8EB); }
+            #hist-date { font-size: 11.5px; font-weight: 700; color: var(--ink, #1A2B1F);
                 font-family: var(--mono-data, monospace);
                 font-variant-numeric: tabular-nums; min-width: 86px; text-align: center; }
-            #hist-exit { background: none; border: 1px solid var(--ink-faint, #8C8574);
-                color: var(--ink-soft, #5B564A); border-radius: 3px; padding: 4px 10px; font-size: 11px;
+            #hist-exit { background: none; border: 1px solid var(--ink-faint, #6C8072);
+                color: var(--ink-soft, #4F6454); border-radius: 3px; padding: 4px 10px; font-size: 11px;
                 cursor: pointer; flex-shrink: 0; }
-            #hist-exit:hover { color: var(--paper, #F2EFE4); background: var(--ink, #232019); }
+            #hist-exit:hover { color: var(--paper, #F1F8EB); background: var(--ink, #1A2B1F); }
             #hist-badge { font-size: 8.5px; font-weight: 800; letter-spacing: 1.2px;
                 color: var(--fire-deep, #8E1B12); text-transform: uppercase; flex-shrink: 0; }
         `;
@@ -76,7 +79,12 @@ const TimePlayback = (function () {
         el('hist-exit').addEventListener('click', exit);
         el('hist-scrubber').addEventListener('input', (e) => {
             pause();
-            showFrame(Number(e.target.value));
+            // Each day is up to 11 MB: load the one the reader stops on, not
+            // every day the slider passes.
+            const i = Number(e.target.value);
+            el('hist-date').textContent = dates[i] || '';
+            clearTimeout(scrubTimer);
+            scrubTimer = setTimeout(() => showFrame(i), 220);
         });
 
         // "History" toggle next to the time presets (legacy bar or shell ticker)
@@ -125,6 +133,7 @@ const TimePlayback = (function () {
         scrub.max = String(dates.length - 1);
         scrub.value = String(cursor);
         el('hist-playback').classList.add('active');
+        document.body.classList.add('replay-on');
         const histBtn = el('hist-toggle-btn');
         if (histBtn) histBtn.classList.add('active');
 
@@ -139,6 +148,8 @@ const TimePlayback = (function () {
         active = false;
         window.EcoLensHistoryMode = false;
         el('hist-playback').classList.remove('active');
+        document.body.classList.remove('replay-on');
+        clearTimeout(scrubTimer);
         const histBtn = el('hist-toggle-btn');
         if (histBtn) histBtn.classList.remove('active');
 
@@ -162,21 +173,25 @@ const TimePlayback = (function () {
     async function showFrame(i) {
         if (!active || i < 0 || i >= dates.length) return;
         cursor = i;
+        const mine = ++frameSeq;
         const date = dates[i];
         el('hist-date').textContent = date;
         el('hist-scrubber').value = String(i);
         try {
             const fc = await window.HistoryArchive.getDay('fires', date);
-            if (!active) return; // user exited while loading
+            if (!active || mine !== frameSeq) return; // exited, or a newer day was chosen
             window.HazardLayers.updateSource('fires', fc);
             // Prefetch upcoming frames so playback never stalls visibly
-            for (let ahead = 1; ahead <= PREFETCH_AHEAD; ahead++) {
+            for (let ahead = 1; playing && ahead <= PREFETCH_AHEAD; ahead++) {
                 const next = dates[i + ahead];
                 if (next) window.HistoryArchive.getDay('fires', next).catch(() => {});
             }
         } catch (e) {
             console.warn('[TimePlayback] frame', date, e.message || e);
-            el('hist-date').textContent = date + ' (missing)';
+            if (!active || mine !== frameSeq) return;
+            // Another day's fires must not stay up under this date
+            window.HazardLayers.updateSource('fires', { type: 'FeatureCollection', features: [] });
+            el('hist-date').textContent = date + ' (no data saved)';
         }
     }
 

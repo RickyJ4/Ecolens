@@ -9,7 +9,7 @@ import 'package:file_picker/file_picker.dart' as fp;
 import 'package:firebase_storage/firebase_storage.dart';
 
 class CommunityViewModel extends ChangeNotifier {
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  late final FirebaseFirestore _db = FirebaseFirestore.instance;
   final PhotoUploadService _photoService = PhotoUploadService();
   final ImagePicker _picker = ImagePicker();
 

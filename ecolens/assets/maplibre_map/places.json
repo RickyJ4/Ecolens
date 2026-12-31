@@ -12,7 +12,6 @@
       "status": "published",
       "storyUrl": "/stories/daylighting-vancouver-2026/",
       "storyLabel": "Read the investigation",
-      "insightsRoute": "/#/insights?place=daylighting-vancouver",
       "communityReady": false,
       "facts": [
         "120 km of salmon streams buried under the City of Vancouver",
@@ -32,7 +31,6 @@
       "status": "published",
       "storyUrl": "/stories/pakistan-2022/",
       "storyLabel": "Read the event brief",
-      "insightsRoute": "/#/insights?place=pakistan-2022",
       "communityReady": false,
       "facts": [
         "~33 million people affected (NDMA / UN OCHA)",
@@ -52,7 +50,6 @@
       "status": "coming_soon",
       "storyUrl": null,
       "storyLabel": null,
-      "insightsRoute": "/#/insights?place=bc-watersheds",
       "communityReady": false,
       "facts": [
         "Provincial snowpack at 48% of normal by June 2026",
@@ -71,7 +68,6 @@
       "status": "in_development",
       "storyUrl": null,
       "storyLabel": null,
-      "insightsRoute": null,
       "communityReady": false,
       "facts": [
         "Launch target Aug 2026",

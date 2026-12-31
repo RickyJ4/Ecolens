@@ -1163,7 +1163,7 @@ const EventSimulations = (() => {
             layout: {
                 'text-field': ['get', 'name'],
                 'text-size': 12,
-                'text-font': ['Open Sans Semibold', 'Arial Unicode MS Bold'],
+                'text-font': ['Noto Sans Bold'],
                 'text-anchor': 'top',
                 'text-offset': [0, 1.1],
                 'text-allow-overlap': false,
@@ -1360,7 +1360,6 @@ const EventSimulations = (() => {
             <div class="event-story-actions">
                 <button data-story-action="narrate">Narrate</button>
                 <button data-story-action="pause">Stop Voice</button>
-                <button data-story-action="insights">Open Environmental News</button>
             </div>
         `;
         document.body.appendChild(panel);
@@ -1371,11 +1370,6 @@ const EventSimulations = (() => {
         });
         panel.querySelector('[data-story-action="narrate"]')?.addEventListener('click', () => narrateEvent(evt));
         panel.querySelector('[data-story-action="pause"]')?.addEventListener('click', stopNarration);
-        panel.querySelector('[data-story-action="insights"]')?.addEventListener('click', () => {
-            if (window.EcoLensBridge) {
-                window.EcoLensBridge.sendToFlutter('openHistoricalEventInsights', eventPayload(evt));
-            }
-        });
     };
 
     // ==========================================================

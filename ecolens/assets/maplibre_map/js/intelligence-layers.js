@@ -1024,6 +1024,10 @@ const IntelligenceLayers = (() => {
                         type: 'Feature',
                         geometry: f.geometry,
                         properties: {
+                            id: p.id || '',
+                            event_id: p.event_id || '',
+                            episode_id: p.episode_id || '',
+                            headline: p.headline || '',
                             event_type: (p.event_type || '').toUpperCase(),
                             event_name: p.event_name || p.headline || 'GDACS event',
                             alert_level: p.alert_level || 'Green',
@@ -1380,7 +1384,7 @@ const IntelligenceLayers = (() => {
                             1, 7, 40, 13, 400, 20, 2000, 28,
                         ],
                         'circle-color': 'rgba(35,32,25,0.04)',
-                        'circle-stroke-color': '#232019',
+                        'circle-stroke-color': '#1A2B1F',
                         'circle-stroke-width': 1.6,
                         'circle-stroke-opacity': 0.8,
                     },
@@ -1391,7 +1395,7 @@ const IntelligenceLayers = (() => {
                     layout: { 'visibility': 'none' },
                     paint: {
                         'circle-radius': 3.2,
-                        'circle-color': '#232019',
+                        'circle-color': '#1A2B1F',
                         'circle-opacity': 0.85,
                     },
                 },
@@ -1411,7 +1415,7 @@ const IntelligenceLayers = (() => {
                         'text-max-width': 12,
                     },
                     paint: {
-                        'text-color': '#232019',
+                        'text-color': '#1A2B1F',
                         'text-halo-color': '#F6F3E9',
                         'text-halo-width': 2.4,
                     },
@@ -1428,31 +1432,31 @@ const IntelligenceLayers = (() => {
                     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
                 const rows = summary.map((s) => {
                     const detail = s.reports.slice(0, 4).map((r) =>
-                        '<div style="font-size:10.5px;color:#8C8574;line-height:1.4;">' +
+                        '<div style="font-size:10.5px;color:#6C8072;line-height:1.4;">' +
                         esc(r.text || (r.value.toLocaleString() + ' — ' + r.region)) + '</div>'
                     ).join('');
                     const more = s.reports.length > 4
-                        ? '<div style="font-size:10.5px;color:#8C8574;">+ ' +
+                        ? '<div style="font-size:10.5px;color:#6C8072;">+ ' +
                           (s.reports.length - 4) + ' further report(s)</div>'
                         : '';
-                    return '<div style="padding:6px 0;border-top:1px solid #D9D2BF;">' +
+                    return '<div style="padding:6px 0;border-top:1px solid #CFE0C6;">' +
                         '<div style="display:flex;justify-content:space-between;gap:10px;">' +
-                        '<span style="font-size:12px;color:#5B564A;">at least ' +
+                        '<span style="font-size:12px;color:#4F6454;">at least ' +
                         esc(s.label) + '</span>' +
-                        '<b style="font-family:ui-monospace,monospace;font-size:12.5px;color:#232019;">' +
+                        '<b style="font-family:ui-monospace,monospace;font-size:12.5px;color:#1A2B1F;">' +
                         Math.round(s.floor).toLocaleString() + '</b></div>' +
                         detail + more + '</div>';
                 }).join('');
-                return '<div style="font-family:system-ui,sans-serif;max-width:330px;color:#232019;">' +
+                return '<div style="font-family:system-ui,sans-serif;max-width:330px;color:#1A2B1F;">' +
                     '<div style="font-size:9px;letter-spacing:1.3px;text-transform:uppercase;' +
-                    'color:#2B5A73;font-weight:800;">Reported impact · ' + esc(props.alertlevel) +
+                    'color:#2B6B45;font-weight:800;">Reported impact · ' + esc(props.alertlevel) +
                     ' alert</div>' +
                     '<div style="font-family:Georgia,serif;font-size:16px;font-weight:700;margin:5px 0 2px;">' +
                     esc(props.hazard) + ' · ' + esc(props.country) + '</div>' +
-                    '<div style="font-size:10.5px;color:#8C8574;margin-bottom:6px;">Since ' +
+                    '<div style="font-size:10.5px;color:#6C8072;margin-bottom:6px;">Since ' +
                     esc(props.from) + '</div>' + rows +
-                    '<div style="font-size:10px;color:#8C8574;line-height:1.45;margin-top:8px;' +
-                    'padding-top:7px;border-top:1px solid #D9D2BF;">Each line is the largest ' +
+                    '<div style="font-size:10px;color:#6C8072;line-height:1.45;margin-top:8px;' +
+                    'padding-top:7px;border-top:1px solid #CFE0C6;">Each line is the largest ' +
                     'single sourced report, not a total. Reports can nest (a province figure ' +
                     'may already contain a county figure) or supersede one another as a toll ' +
                     'rises, so EcoLens does not add them together.</div>' +
@@ -1460,10 +1464,10 @@ const IntelligenceLayers = (() => {
                         ? '<div style="font-size:10px;color:#8E1B12;line-height:1.45;' +
                           'margin-top:6px;">' + esc(props.coverageNote) + '</div>'
                         : '') +
-                    '<div style="font-size:10px;color:#8C8574;margin-top:5px;">Source: GDACS ' +
+                    '<div style="font-size:10px;color:#6C8072;margin-top:5px;">Source: GDACS ' +
                     'Sendai Framework indicator records, EC Joint Research Centre.</div>' +
                     (props.url ? '<a href="' + esc(props.url) + '" target="_blank" ' +
-                        'style="display:inline-block;margin-top:7px;font-size:11px;color:#2B5A73;">' +
+                        'style="display:inline-block;margin-top:7px;font-size:11px;color:#2B6B45;">' +
                         'Full GDACS report →</a>' : '') +
                     '</div>';
             },
@@ -1493,7 +1497,7 @@ const IntelligenceLayers = (() => {
                             'match', ['get', 'band'],
                             'red', '#8E1B12',
                             'orange', '#B07D2B',
-                            '#2B5A73',
+                            '#2B6B45',
                         ],
                         'fill-opacity': [
                             'match', ['get', 'band'],
@@ -1515,7 +1519,7 @@ const IntelligenceLayers = (() => {
                             'match', ['get', 'band'],
                             'red', '#8E1B12',
                             'orange', '#B07D2B',
-                            '#2B5A73',
+                            '#2B6B45',
                         ],
                         'line-width': [
                             'interpolate', ['linear'], ['zoom'], 2, 0.9, 6, 1.6, 10, 2.2,
@@ -1534,7 +1538,7 @@ const IntelligenceLayers = (() => {
                     filter: ['==', ['get', 'band'], 'cone'],
                     layout: { 'visibility': 'none', 'line-join': 'round' },
                     paint: {
-                        'line-color': '#5B564A',
+                        'line-color': '#4F6454',
                         'line-width': 1.1,
                         'line-dasharray': [2, 2.5],
                         'line-opacity': 0.7,
@@ -1552,28 +1556,28 @@ const IntelligenceLayers = (() => {
                 const row = (k, v) => (v
                     ? '<div style="display:flex;justify-content:space-between;gap:12px;' +
                       'font-size:11.5px;padding:3px 0;">' +
-                      '<span style="color:#5B564A;">' + k + '</span>' +
-                      '<span style="color:#232019;text-align:right;">' + esc(v) + '</span></div>'
+                      '<span style="color:#4F6454;">' + k + '</span>' +
+                      '<span style="color:#1A2B1F;text-align:right;">' + esc(v) + '</span></div>'
                     : '');
-                return '<div style="font-family:system-ui,sans-serif;max-width:330px;color:#232019;">' +
+                return '<div style="font-family:system-ui,sans-serif;max-width:330px;color:#1A2B1F;">' +
                     '<div style="font-size:9px;letter-spacing:1.3px;text-transform:uppercase;' +
-                    'color:#2B5A73;font-weight:800;">Areas affected' +
+                    'color:#2B6B45;font-weight:800;">Areas affected' +
                     (props.alertlevel ? ' · ' + esc(props.alertlevel) + ' alert' : '') + '</div>' +
                     '<div style="font-family:Georgia,serif;font-size:16px;font-weight:700;margin:5px 0 2px;">' +
                     esc(props.zoneLabel) + '</div>' +
-                    '<div style="font-size:11px;color:#5B564A;margin-bottom:6px;">' +
+                    '<div style="font-size:11px;color:#4F6454;margin-bottom:6px;">' +
                     esc(props.hazard) + (props.country ? ' · ' + esc(props.country) : '') + '</div>' +
-                    '<div style="border-top:1px solid #D9D2BF;padding-top:5px;">' +
+                    '<div style="border-top:1px solid #CFE0C6;padding-top:5px;">' +
                     row('Footprint dated', props.polygondate) +
                     row('Source label', props.polygonlabel) +
                     row('Source class', props.polygonclass) +
                     row('GDACS event', props.eventid +
                         (props.episodeid ? ' · episode ' + props.episodeid : '')) +
                     '</div>' +
-                    '<div style="font-size:10px;color:#8C8574;line-height:1.45;margin-top:8px;' +
-                    'padding-top:7px;border-top:1px solid #D9D2BF;">' +
+                    '<div style="font-size:10px;color:#6C8072;line-height:1.45;margin-top:8px;' +
+                    'padding-top:7px;border-top:1px solid #CFE0C6;">' +
                     (props.basis
-                        ? '<b style="color:#5B564A;">' + esc(props.basis) + '</b> '
+                        ? '<b style="color:#4F6454;">' + esc(props.basis) + '</b> '
                         : '') +
                     (cone
                         ? 'The published track-uncertainty cone: where the storm centre may ' +
@@ -1587,10 +1591,10 @@ const IntelligenceLayers = (() => {
                         ? '<div style="font-size:10px;color:#8E1B12;line-height:1.45;' +
                           'margin-top:6px;">' + esc(props.coverageNote) + '</div>'
                         : '') +
-                    '<div style="font-size:10px;color:#8C8574;margin-top:5px;">Source: ' +
+                    '<div style="font-size:10px;color:#6C8072;margin-top:5px;">Source: ' +
                     agency + ' · EC Joint Research Centre.</div>' +
                     (props.url ? '<a href="' + esc(props.url) + '" target="_blank" ' +
-                        'style="display:inline-block;margin-top:7px;font-size:11px;color:#2B5A73;">' +
+                        'style="display:inline-block;margin-top:7px;font-size:11px;color:#2B6B45;">' +
                         'Full GDACS report →</a>' : '') +
                     '</div>';
             },
@@ -1609,9 +1613,9 @@ const IntelligenceLayers = (() => {
                         // Survey-blue on paper, not electric cyan — these are
                         // context markers, they must not outshout fire data.
                         'circle-radius': 6,
-                        'circle-color': '#2B5A73',
+                        'circle-color': '#2B6B45',
                         'circle-opacity': 0.45,
-                        'circle-stroke-color': 'rgba(242,239,228,0.9)',
+                        'circle-stroke-color': 'rgba(244, 250, 240,0.9)',
                         'circle-stroke-width': 1.2,
                     },
                 },
@@ -1674,7 +1678,7 @@ const IntelligenceLayers = (() => {
                                 DR: "Drought", WF: "Wildfire", TS: "Tsunami" };
                 const level = String(props.alert_level || "");
                 const colour = level === "Red" ? "#C3402B" : level === "Orange" ? "#B07D2B"
-                    : level === "Green" ? "#3E7A4C" : "#8C8574";
+                    : level === "Green" ? "#3E7A4C" : "#6C8072";
                 const kicker = [level ? level + " alert" : "", TYPES[props.event_type] || props.event_type, props.country]
                     .filter(Boolean).join(" · ");
                 const line = props.impact || props.affected || props.severity || "";
@@ -1692,7 +1696,7 @@ const IntelligenceLayers = (() => {
                     <div style="font-size:10px;margin-top:6px;color:var(--ink-faint);font-family:JetBrains Mono,monospace;">${esc(dates)}${dates ? " · " : ""}${current ? "current" : "closed"} · as published by GDACS</div>
                     <div style="margin-top:9px;display:flex;gap:6px;flex-wrap:wrap;">
                         <button type="button" class="gdacs-pop-story" data-id="${esc(id)}" data-url="${esc(url)}"
-                            style="${btn}color:#fff;background:var(--survey);border:1px solid var(--survey);">Read the story →</button>
+                            style="${btn}color:#fff;background:var(--survey);border:1px solid var(--survey);">What we know →</button>
                         ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener" style="${btn}color:var(--survey);background:transparent;border:1px solid var(--rule);text-decoration:none;">GDACS report</a>` : ""}
                     </div>
                 </div>`;
@@ -1799,7 +1803,7 @@ const IntelligenceLayers = (() => {
                             'easing', '#22c55e',
                             // No forecast node in range. Ink-faint, never
                             // the green that read as "this flood is easing".
-                            '#8C8574',
+                            '#6C8072',
                         ],
                         'fill-opacity': 0.35,
                     },
@@ -1815,7 +1819,7 @@ const IntelligenceLayers = (() => {
                             'easing', '#22c55e',
                             // No forecast node in range. Ink-faint, never
                             // the green that read as "this flood is easing".
-                            '#8C8574',
+                            '#6C8072',
                         ],
                         'line-width': 2,
                         'line-opacity': 0.9,
@@ -1826,7 +1830,7 @@ const IntelligenceLayers = (() => {
                 const known = props.escalation !== 'unknown' && props.forecast_mm_48h != null;
                 const colour = props.escalation === 'rising' ? '#C3402B'
                     : props.escalation === 'steady' ? '#B07D2B'
-                    : props.escalation === 'easing' ? '#3E7A4C' : '#8C8574';
+                    : props.escalation === 'easing' ? '#3E7A4C' : '#6C8072';
                 const body = known
                     ? `<div style="font-size:11px;opacity:0.8;">Nearest rainfall forecast node: <b>${props.forecast_mm_48h} mm</b> over 48 h</div>
                        <div style="font-size:10px;opacity:0.55;line-height:1.45;margin-top:4px;">Open-Meteo GFS · nearest grid node carrying measurable rain, ${props.forecast_node_km} km away on a 15°×25° global grid. A regional signal, not a catchment forecast for this river.</div>`
@@ -1849,21 +1853,32 @@ const IntelligenceLayers = (() => {
     //  WIRING
     // ----------------------------------------------------------
 
-    // The story button inside a GDACS popup: hand the guid to the Flutter
-    // shell, which opens the story in Environmental News; outside the shell,
-    // open the published report instead. Bound once, survives setHTML().
+    // The event button inside a GDACS popup opens the event's own page on the
+    // map (Understand). Bound once, survives setHTML().
     document.addEventListener("click", (e) => {
         const btn = e.target && e.target.closest ? e.target.closest(".gdacs-pop-story") : null;
         if (!btn) return;
         e.preventDefault();
         const id = btn.getAttribute("data-id") || "";
         const url = btn.getAttribute("data-url") || "";
-        if (window.EcoLensBridge && typeof window.EcoLensBridge.sendToFlutter === "function") {
-            window.EcoLensBridge.sendToFlutter("openNewsStory", { id: id || null, url });
-        } else if (url) {
-            window.open(url, "_blank", "noopener");
-        }
+        window.IntelligenceLayers.openWireEvent({ id, url });
     });
+
+    /**
+     * Open a GDACS alert on its own page on the map. The type and number come
+     * from the guid (eventtype + eventid) or, failing that, from the report
+     * URL; when neither names an event, the published report opens instead.
+     */
+    const openWireEvent = ({ id, url }) => {
+        let m = /^([A-Za-z]{2})(\d+)$/.exec(String(id || "").trim());
+        if (!m && url) {
+            const type = (/[?&]eventtype=([A-Za-z]{2})/i.exec(url) || [])[1];
+            const num = (/[?&]eventid=(\d+)/i.exec(url) || [])[1];
+            if (type && num) m = [null, type, num];
+        }
+        if (m && window.Understand) window.Understand.open({ type: m[1].toUpperCase(), id: m[2] });
+        else if (url) window.open(url, "_blank", "noopener");
+    };
 
     /** Resolve an EcoLens beforeId hint to the first layer that exists. */
     const resolveBeforeId = (beforeId) => {
@@ -1992,6 +2007,7 @@ const IntelligenceLayers = (() => {
     const setLayerVisibility = (key, visible) => {
         const def = LAYER_DEFS[key];
         if (!def || !map) return;
+        if (visible) ensureGrids(key);
         def.layers.forEach(layerDef => {
             if (map.getLayer(layerDef.id)) {
                 map.setLayoutProperty(layerDef.id, 'visibility', visible ? 'visible' : 'none');
@@ -2072,10 +2088,10 @@ const IntelligenceLayers = (() => {
      */
     const loadAll = async () => {
         console.log('[IntelLayers] Loading intelligence data…');
+        // The coarse global weather grids (wind, rain, sea temperature) cost
+        // several hundred of Open-Meteo's free calls each time; they are off by
+        // default, so they load the first time one of their layers is shown.
         const tasks = [
-            ['wind', fetchGlobalWind],
-            ['precipitation', fetchPrecipitationForecast],
-            ['sst', fetchSeaSurfaceTemperature],
             ['eonet', fetchEONETEvents],
             ['gdacs', fetchGDACSAlerts],
             ['impacts', fetchDisasterImpacts],
@@ -2091,18 +2107,34 @@ const IntelligenceLayers = (() => {
         }));
         // Correlations depend on wind + precip + the hazard layers being loaded.
         refreshCorrelations();
-        // Refresh weather every 30 min
+        // Refresh the weather grids every 30 min, once they have been asked for
         setInterval(async () => {
+            if (!gridLoaded.wind) return;
             const w = await fetchGlobalWind();
             updateSource('wind', w);
             refreshCorrelations();
         }, 30 * 60 * 1000);
         setInterval(async () => {
+            if (!gridLoaded.precipitation) return;
             const p = await fetchPrecipitationForecast();
             updateSource('precipitation', p);
             refreshCorrelations();
         }, 30 * 60 * 1000);
         console.log('[IntelLayers] Intelligence data ready');
+    };
+
+    // the weather grids each layer needs, loaded on first show
+    const gridLoaded = {};
+    const GRID_FETCH = { wind: () => fetchGlobalWind(), precipitation: () => fetchPrecipitationForecast(), sst: () => fetchSeaSurfaceTemperature() };
+    const GRID_NEEDS = { wind: ['wind'], precipitation: ['precipitation'], sst: ['sst'], firewind: ['wind'], floodescalation: ['precipitation'] };
+    const ensureGrids = (key) => {
+        const need = (GRID_NEEDS[key] || []).filter(k => !gridLoaded[k]);
+        if (!need.length) return;
+        need.forEach(k => { gridLoaded[k] = true; });
+        Promise.allSettled(need.map(k => GRID_FETCH[k]().then(d => updateSource(k, d)))).then((r) => {
+            r.forEach((x, i) => { if (x.status !== 'fulfilled') { gridLoaded[need[i]] = false; console.warn('[IntelLayers] ' + need[i] + ' load failed:', x.reason && x.reason.message); } });
+            refreshCorrelations();
+        });
     };
 
     /** Rebuild fire-wind arrows and flood-escalation polygons. */
@@ -2122,6 +2154,7 @@ const IntelligenceLayers = (() => {
         refreshCorrelations,
         sampleWindAt,
         samplePrecipAt,
+        openWireEvent,
         LAYER_DEFS,
     };
 })();

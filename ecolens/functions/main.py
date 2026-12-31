@@ -1,8 +1,6 @@
 from firebase_functions import scheduler_fn, https_fn, options
 from firebase_functions.params import SecretParam
 from firebase_admin import initialize_app, firestore, storage
-from google import genai
-from google.genai import types
 import datetime
 import re
 import json
@@ -14,7 +12,6 @@ import base64
 import uuid
 
 FIRMS_MAP_KEY = SecretParam("NASA_FIRMS_MAP_KEY")
-GEMINI_API_KEY = SecretParam("GEMINI_API_KEY")
 # Third-party keys used by the intelligence and cartographic pipelines. Never hardcoded:
 # firebase functions:secrets:set GFW_API_KEY / IUCN_API_TOKEN
 GFW_API_KEY = SecretParam("GFW_API_KEY")
@@ -22,56 +19,7 @@ IUCN_API_TOKEN = SecretParam("IUCN_API_TOKEN")
 
 initialize_app()
 
-@scheduler_fn.on_schedule(schedule="every 12 hours", timeout_sec=540, memory=options.MemoryOption.GB_1, secrets=[GEMINI_API_KEY, FIRMS_MAP_KEY, GFW_API_KEY, IUCN_API_TOKEN])
-def global_scout_mission(event):
-    """Scheduled deep-dive intelligence pipeline"""
-    return _run_deep_dive_mission()
-
-@https_fn.on_request(
-    timeout_sec=540,
-    memory=options.MemoryOption.GB_1,
-    secrets=[GEMINI_API_KEY],
-)
-def trigger_scout(request):
-    """Manual trigger for deep-dive testing.
-
-    Closed by default — without ADMIN_TRIGGER_TOKEN bound as a secret
-    on this function, every request returns 403. To open it up:
-      1. firebase functions:secrets:set ADMIN_TRIGGER_TOKEN
-      2. Add ADMIN_TRIGGER_TOKEN to this decorator's secrets=[...] list
-      3. firebase deploy --only functions:trigger_scout
-
-    Then callers supply the token via either:
-      - HTTP header:  X-Admin-Token: <token>
-      - Query string: ?token=<token>
-
-    Until step 2 is done, the function is intentionally closed — that
-    prevents anyone with the URL from billing Gemini work to the project.
-    """
-    import os
-    expected = os.environ.get("ADMIN_TRIGGER_TOKEN", "")
-    if not expected:
-        return (
-            {
-                "status": "forbidden",
-                "error": (
-                    "Admin trigger is closed. Bind ADMIN_TRIGGER_TOKEN "
-                    "secret to this function and redeploy."
-                ),
-            },
-            403,
-        )
-    supplied = (
-        request.headers.get("X-Admin-Token")
-        or request.args.get("token")
-        or ""
-    )
-    if supplied != expected:
-        return ({"status": "forbidden", "error": "Invalid admin token"}, 403)
-    result = _run_deep_dive_mission()
-    return {"status": "completed", "result": result}
-
-@https_fn.on_call(timeout_sec=540, memory=options.MemoryOption.GB_1, enforce_app_check=False, secrets=[GEMINI_API_KEY, FIRMS_MAP_KEY, GFW_API_KEY, IUCN_API_TOKEN])
+@https_fn.on_call(timeout_sec=540, memory=options.MemoryOption.GB_1, enforce_app_check=False, secrets=[FIRMS_MAP_KEY, GFW_API_KEY, IUCN_API_TOKEN])
 def analyze_location(request: https_fn.CallableRequest):
     """
     On-demand analysis for specific coordinates from the frontend.
@@ -83,7 +31,7 @@ def analyze_location(request: https_fn.CallableRequest):
         lat = float(data.get('lat'))
         lng = float(data.get('lng'))
         # Validate coord ranges — rejects bogus / malicious inputs before
-        # we spend Gemini money on them.
+        # the pipeline spends API calls on them.
         if not (-90 <= lat <= 90) or not (-180 <= lng <= 180):
             raise https_fn.HttpsError(
                 code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
@@ -111,416 +59,21 @@ def analyze_location(request: https_fn.CallableRequest):
         traceback.print_exc()
         raise https_fn.HttpsError(code=https_fn.FunctionsErrorCode.INTERNAL, message=f"Analysis failed: {str(e)}")
 
-def _run_deep_dive_mission():
-    """
-    Full Intelligence Pipeline with All Agents:
-    1. RECON: Identify active hotspots (lightweight)
-    2. DEEP DIVE: Analyze each hotspot with complete 20-layer pipeline
-    """
-    db = firestore.client()
-    client = genai.Client(api_key=GEMINI_API_KEY.value)
-
-    current_month = datetime.datetime.utcnow().strftime("%B %Y")
-    print(f"🚀 Starting Mission for {current_month}")
-
-    # ═══════════════════════════════════════════════════════════════
-    # STEP 1: RECONNAISSANCE (Identify Targets)
-    # ═══════════════════════════════════════════════════════════════
-    recon_prompt = f"""
-    ACT AS AN AUTONOMOUS GLOBAL SATELLITE AGENT.
-    Scan the entire globe to identify the 7 most critical deforestation hotspots active RIGHT NOW ({current_month}).
-
-    CRITICAL INSTRUCTIONS:
-    - DO NOT use a static list. Find where the chainsaws and fires are TODAY.
-    - PRIORITIZE new and emerging fronts (e.g. Canada Boreal, Gran Chaco, Southeast Asia).
-    - ENSURE GLOBAL DIVERSITY: Do not just list 7 spots in the Amazon. Find hotspots in Africa, Asia, North America, etc.
-    - VERIFY ACTIVITY: Only select locations with confirmed recent activity from GFW, NASA FIRMS, or ESA Sentinel.
-
-    Return ONLY the coordinates and specific name of the area.
-    """
-
-    print("🛰️ Phase 1: Reconnaissance...")
-    recon_schema = {
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "country": {"type": "string"},
-                "lat": {"type": "number"},
-                "lng": {"type": "number"},
-                "habitat": {"type": "string"}
-            },
-            "required": ["name", "lat", "lng"]
-        }
-    }
-
-    try:
-        recon_response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=recon_prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=recon_schema
-            )
-        )
-        targets = recon_response.parsed
-        if not targets:
-            return "❌ Recon failed: No targets found"
-
-        print(f"✅ Targets Acquired: {len(targets)} locations")
-
-    except Exception as e:
-        return f"❌ Recon Error: {e}"
-
-    # ═══════════════════════════════════════════════════════════════
-    # STEP 2: DEEP DIVE ANALYSIS (Per Target) - Use Full Pipeline
-    # ═══════════════════════════════════════════════════════════════
-    from orchestrator.intelligence_pipeline import IntelligencePipeline
-
-    pipeline = IntelligencePipeline()
-    results = []
-    batch = db.batch()
-
-    for i, target in enumerate(targets):
-        print(f"🔍 Phase 2: Analyzing Target {i+1}/{len(targets)}: {target['name']}...")
-
-        try:
-            # Run FULL INTELLIGENCE PIPELINE with all 20 layers
-            habitat = target.get('habitat', 'Unknown')
-            intelligence = pipeline.analyze_location(
-                target['lat'],
-                target['lng'],
-                habitat
-            )
-
-            # Build comprehensive record with ALL agent data
-            full_record = {
-                # Basic Info
-                "lat": target['lat'],
-                "lng": target['lng'],
-                "name": target['name'],
-                "country": target.get('country', 'Unknown'),
-                "region": target['name'],
-                "continent": _get_continent(target.get("country", "")),
-                "habitat": habitat,
-                "timestamp": firestore.SERVER_TIMESTAMP,
-
-                # Layer 9: Soil Analysis
-                "soil_analysis": intelligence.get('soil_analysis', {}),
-
-                # Layer 10: Terrain Analysis
-                "terrain_analysis": intelligence.get('terrain_analysis', {}),
-
-                # Layer 11: Hydrology Analysis
-                "hydrology_analysis": intelligence.get('hydrology_analysis', {}),
-
-                # Layer 12: Historical Analysis
-                "historical_analysis": intelligence.get('historical_analysis', {}),
-
-                # Layer 13: Recovery Potential
-                "recovery_potential": intelligence.get('recovery_potential', {}),
-                "comprehensive_analysis": intelligence.get('comprehensive_analysis', {}),
-
-                # Layer 14: Sentinel Verification
-                "sentinel_verification": intelligence.get('sentinel_verification', {}),
-
-                # Layer 15: GIS Analysis
-                "gis_analysis": intelligence.get('gis_analysis', {}),
-
-                # Layer 16: Risk Prediction
-                "risk_prediction": intelligence.get('risk_prediction', {}),
-
-                # Layer 17: Biodiversity Analysis
-                "biodiversity_analysis": intelligence.get('biodiversity_analysis', {}),
-
-                # Extract summary fields for easy frontend access
-                "headline": f"Environmental Analysis: {target['name']} - {current_month}",
-                "background_info": _build_situation_overview(target, intelligence),
-                # Get hectares from GFW data in gis_analysis, or estimate from recovery_potential
-                "hectares": int(
-                    intelligence.get('gis_analysis', {}).get('area_ha', 0) or
-                    intelligence.get('recovery_potential', {}).get('area_hectares', 0) or
-                    intelligence.get('gfw_area__ha', 100)  # Default only as last resort
-                ),
-                "gfw_area__ha": int(intelligence.get('gis_analysis', {}).get('area_ha', 100)),
-                "riskScore": intelligence.get('risk_prediction', {}).get('risk_score', 50),
-
-                # Soil summary
-                "soil_type": intelligence.get('soil_analysis', {}).get('soil_texture', {}).get('class', 'Unknown'),
-                "soil_ph": intelligence.get('soil_analysis', {}).get('ph', {}).get('value', 0),
-                "soil_fertility": intelligence.get('soil_analysis', {}).get('fertility', {}).get('rating', 'Unknown'),
-
-                # Terrain summary
-                "terrain_slope": intelligence.get('terrain_analysis', {}).get('slope', {}).get('mean_degrees', 0),
-                "terrain_difficulty": intelligence.get('terrain_analysis', {}).get('slope', {}).get('suitability', {}).get('difficulty', 'Unknown'),
-                "terrain_elevation": intelligence.get('terrain_analysis', {}).get('elevation', {}).get('mean_m', 0),
-
-                # Hydrology summary
-                "water_access": intelligence.get('hydrology_analysis', {}).get('water_accessibility', {}).get('rating', 'Unknown'),
-                "water_stress": intelligence.get('hydrology_analysis', {}).get('water_stress', {}).get('level', 'Unknown'),
-
-                # Recovery summary
-                "recovery_score": intelligence.get('recovery_potential', {}).get('score', 50),
-                "success_probability": intelligence.get('comprehensive_analysis', {}).get('success_probability', 'Unknown'),
-
-                # Sentinel summary
-                "sentinel_available": intelligence.get('sentinel_verification', {}).get('available', False),
-                "ndvi_change": intelligence.get('sentinel_verification', {}).get('vegetation_indices', {}).get('ndvi', {}).get('change_mean', 0),
-
-                # Risk summary
-                "risk_level": intelligence.get('risk_prediction', {}).get('risk_level', 'Unknown'),
-                "risk_probability": intelligence.get('risk_prediction', {}).get('risk_probability', 0),
-
-                # Biodiversity data - extract from biodiversity_analysis for easy access
-                "fauna_at_risk": intelligence.get('biodiversity_analysis', {}).get('fauna_at_risk', []),
-                "flora_at_risk": intelligence.get('biodiversity_analysis', {}).get('flora_at_risk', []),
-                "fauna_thrive": intelligence.get('biodiversity_analysis', {}).get('fauna_thrive', []),
-                "flora_thrive": intelligence.get('biodiversity_analysis', {}).get('flora_thrive', []),
-
-                # Legacy fields for compatibility
-                "land_features": [],
-                "economic_impacts": intelligence.get('economic_analysis', {}),
-                "economic_analysis": intelligence.get('economic_analysis', {}),
-                "financial_analysis": intelligence.get('financial_analysis', {}),
-                "human_impacts": intelligence.get('human_impacts', {}),
-                "reforest_plan": {},
-                "cause_data": {"primary_driver": "Under investigation"},
-                # Carbon data calculated from actual hectares (45.5 tonnes C/ha average tropical forest)
-                # Get hectares from financial_analysis or use GIS area
-                "_carbon_hectares": int(
-                    intelligence.get('financial_analysis', {}).get('area_hectares', 0) or
-                    intelligence.get('gis_analysis', {}).get('area_ha', 100)
-                ),
-                "carbon_data": {
-                    "annual_emissions_tonnes": round(
-                        int(intelligence.get('financial_analysis', {}).get('area_hectares', 0) or
-                            intelligence.get('gis_analysis', {}).get('area_ha', 100)) * 45.5 * 0.1, 1),
-                    "carbon_stock_tonnes": int(
-                        intelligence.get('financial_analysis', {}).get('detailed_analysis', {})
-                            .get('carbon', {}).get('stock_tonnes', 0) or
-                        round(int(intelligence.get('gis_analysis', {}).get('area_ha', 100)) * 45.5, 1)
-                    ),
-                    "above_ground_biomass_tonnes": round(
-                        int(intelligence.get('gis_analysis', {}).get('area_ha', 100)) * 45.5 * 2, 1),
-                    "carbon_density_per_ha": 45.5,
-                    "sequestration_potential_tonnes": round(
-                        int(intelligence.get('gis_analysis', {}).get('area_ha', 100)) * 12, 1)
-                },
-                "fire_data": {"active_fires": intelligence.get('fire_summary', {}).get('count', 0)},
-                "legal_status": {"protected_area": intelligence.get('gis_analysis', {}).get('protected_area', False)}
-            }
-
-            # Create Doc ID
-            lat_id = str(target['lat']).replace(".", "_").replace("-", "neg")
-            lng_id = str(target['lng']).replace(".", "_").replace("-", "neg")
-            doc_ref = db.collection("hotspots").document(f"node_{lat_id}_{lng_id}")
-
-            batch.set(doc_ref, full_record)
-            results.append(target['name'])
-
-            print(f"✅ {target['name']} analyzed with full 20-layer pipeline")
-
-            # Rate limiting (safety)
-            time.sleep(2)
-
-        except Exception as e:
-            print(f"❌ Error analyzing {target['name']}: {e}")
-            import traceback
-            traceback.print_exc()
-
-    try:
-        batch.commit()
-        print(f"✅ Mission Success: {len(results)} deep-dive reports filed.")
-        return f"Success: {len(results)} reports"
-    except Exception as e:
-         return f"Error committing batch: {e}"
-
-def _get_continent(country):
-    country = country.lower()
-    if any(c in country for c in ["brazil", "peru", "colombia", "ecuador", "bolivia", "argentina", "chile", "paraguay"]):
-        return "South America"
-    if any(c in country for c in ["congo", "nigeria", "cameroon", "kenya", "ethiopia", "rwanda", "uganda", "gabon"]):
-        return "Africa"
-    if any(c in country for c in ["indonesia", "malaysia", "thailand", "vietnam", "laos", "cambodia", "myanmar", "india", "china"]):
-        return "Asia"
-    if any(c in country for c in ["australia", "papua", "new zealand", "oceania"]):
-        return "Oceania"
-    if any(c in country for c in ["canada", "usa", "mexico"]):
-        return "North America"
-    return "Unknown"
-
-
-# =============================================================================
-# NEW MOBILE FEATURES - Cloud Functions
-# =============================================================================
-
-@https_fn.on_call(timeout_sec=540, memory=options.MemoryOption.GB_1, enforce_app_check=False, secrets=[GEMINI_API_KEY])
+@https_fn.on_call(timeout_sec=60, memory=options.MemoryOption.MB_512, enforce_app_check=False)
 def analyze_restoration_potential(request: https_fn.CallableRequest):
+    """Restoration Success Predictor: switched off on 29 Oct 2026.
+
+    It depended on a Gemini photo assessment (through a method that no longer
+    existed, so every call already failed) and filled the rest of its answer
+    with placeholder projects, costs and an invented success probability.
+    EcoEyes shows no figure without a source, so the endpoint now says plainly
+    that the feature is unavailable.
     """
-    Mobile Feature #3: Restoration Success Predictor
-    
-    Analyzes a photo of degraded land to predict restoration success probability.
-    Uses Gemini Vision + Sentinel-2 NDVI + existing agents + ML model.
-    
-    Args:
-        photo_url: Cloud Storage URL of uploaded photo
-        lat: Latitude
-        lng: Longitude
-    
-    Returns:
-        dict: Restoration assessment with success probability, recommendations, costs
-    """
-    try:
-        data = request.data
-        photo_url = data.get('photo_url')
-        lat = float(data.get('lat'))
-        lng = float(data.get('lng'))
-        if not (-90 <= lat <= 90) or not (-180 <= lng <= 180):
-            raise https_fn.HttpsError(
-                code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
-                message="lat must be in [-90,90], lng must be in [-180,180]"
-            )
-
-        print(f"🌱 Restoration analysis request: {lat}, {lng}")
-        
-        if not photo_url:
-            raise https_fn.HttpsError(
-                code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
-                message="photo_url is required"
-            )
-        
-        from agents.vision_analysis_agent import VisionAnalysisAgent
-        from agents.sentinel_verification_agent import SentinelVerificationAgent
-        from agents.soil_analysis_agent import SoilAnalysisAgent
-        from models.risk_prediction_model import RiskPredictionModel
-
-        # STEP 1: Analyze uploaded photo with Gemini Vision
-        vision = VisionAnalysisAgent()
-        photo_analysis = vision.analyze_degraded_land(photo_url, lat, lng)
-
-        # STEP 2: Analyze current vegetation state with Sentinel
-        sentinel = SentinelVerificationAgent()
-        sentinel_data = sentinel.verify_with_sentinel(lat, lng)
-
-        current_ndvi = 0.3  # Default
-        if sentinel_data.get('available'):
-            current_ndvi = sentinel_data.get('vegetation_indices', {}).get('ndvi', {}).get('after_mean', 0.3)
-        
-        # Analyze soil conditions
-        soil = SoilAnalysisAgent()
-        soil_data = soil.analyze(lat, lng)
-        
-        # Get similar restoration projects from database
-        db = firestore.client()
-        similar_projects = []
-        
-        # Query restoration_projects collection for similar conditions
-        # For now, using placeholder similar projects
-        similar_projects = [
-            {
-                "project_id": "restoration_001",
-                "location": "Amazon Rainforest",
-                "baseline_ndvi": 0.25,
-                "outcome_5yr_ndvi": 0.65,
-                "success_rate": 78,
-                "species_planted": ["Cecropia", "Inga", "Ficus"],
-                "cost_per_ha_usd": 2500
-            },
-            {
-                "project_id": "restoration_002",
-                "location": "Atlantic Forest",
-                "baseline_ndvi": 0.30,
-                "outcome_5yr_ndvi": 0.70,
-                "success_rate": 85,
-                "species_planted": ["Araucaria", "Cedrela", "Tabebuia"],
-                "cost_per_ha_usd": 3200
-            }
-        ]
-        
-        # Calculate success probability based on conditions including photo analysis
-        photo_degradation_score = photo_analysis.get('degradation_score', 50) if photo_analysis.get('available') else 50
-
-        success_factors = {
-            "soil_quality": 70 if soil_data.get('available') else 50,
-            "current_vegetation": int(current_ndvi * 100),
-            "photo_assessment": 100 - photo_degradation_score,  # Convert degradation to restoration potential
-            "similar_projects_success": 80  # Average from similar projects
-        }
-
-        success_probability = sum(success_factors.values()) / len(success_factors)
-        
-        # Generate recommendations
-        recommendations = [
-            {
-                "priority": "high",
-                "action": "Soil amendment with organic matter",
-                "rationale": "Low soil fertility detected",
-                "estimated_cost_usd": 500
-            },
-            {
-                "priority": "high",
-                "action": "Plant native pioneer species first",
-                "rationale": "Accelerates ecosystem recovery",
-                "species_recommended": ["Cecropia", "Inga", "Acacia"],
-                "estimated_cost_usd": 2000
-            },
-            {
-                "priority": "medium",
-                "action": "Establish water management system",
-                "rationale": "Ensure survival during dry season",
-                "estimated_cost_usd": 800
-            }
-        ]
-        
-        # Calculate carbon potential
-        # Rough estimate: 1 ha of restored forest sequesters ~5-10 tons CO2/year
-        area_ha = 1  # Default for user analysis
-        annual_carbon_sequestration = area_ha * 7.5  # tons CO2/year
-        carbon_20yr = annual_carbon_sequestration * 20
-        carbon_price_per_ton = 15  # USD, conservative estimate
-        carbon_value_20yr = carbon_20yr * carbon_price_per_ton
-        
-        result = {
-            "success_probability_percent": round(success_probability, 1),
-            "confidence": "medium" if photo_analysis.get('available') else "low",
-            "photo_analysis": photo_analysis if photo_analysis.get('available') else {"message": "Photo analysis unavailable"},
-            "current_conditions": {
-                "ndvi": round(current_ndvi, 2),
-                "soil_quality": soil_data.get('fertility', {}).get('rating', 'Unknown'),
-                "degradation_level": photo_analysis.get('degradation_level', 'moderate') if photo_analysis.get('available') else ("moderate" if current_ndvi < 0.4 else "low")
-            },
-            "similar_projects": similar_projects[:2],  # Top 2 matches
-            "success_factors": success_factors,
-            "recommendations": recommendations,
-            "cost_estimate": {
-                "total_usd": sum(r.get('estimated_cost_usd', 0) for r in recommendations),
-                "per_hectare": True,
-                "timeframe": "First year establishment"
-            },
-            "carbon_potential": {
-                "annual_sequestration_tons_co2": round(annual_carbon_sequestration, 1),
-                "carbon_20yr_tons": round(carbon_20yr, 1),
-                "market_value_20yr_usd": round(carbon_value_20yr, 0),
-                "price_per_ton_usd": carbon_price_per_ton
-            },
-            "next_steps": [
-                "Conduct detailed site assessment",
-                "Engage with local restoration experts",
-                "Apply for restoration funding",
-                "Connect with local nurseries for native species"
-            ]
-        }
-        
-        print(f"✅ Restoration analysis complete: {success_probability:.1f}% success probability")
-        return result
-        
-    except Exception as e:
-        print(f"❌ Restoration analysis failed: {e}")
-        raise https_fn.HttpsError(
-            code=https_fn.FunctionsErrorCode.INTERNAL,
-            message=f"Analysis failed: {str(e)}"
-        )
+    raise https_fn.HttpsError(
+        code=https_fn.FunctionsErrorCode.FAILED_PRECONDITION,
+        message=("The restoration predictor is switched off: it relied on an AI photo "
+                 "assessment and placeholder figures, not measurements."),
+    )
 
 
 @https_fn.on_call(timeout_sec=300, memory=options.MemoryOption.GB_1, enforce_app_check=False)
@@ -697,7 +250,7 @@ def calculate_carbon_credits(request: https_fn.CallableRequest):
         )
 
 
-@https_fn.on_call(timeout_sec=300, memory=options.MemoryOption.GB_1, enforce_app_check=False, secrets=[GEMINI_API_KEY])
+@https_fn.on_call(timeout_sec=300, memory=options.MemoryOption.GB_1, enforce_app_check=False)
 def get_story(request: https_fn.CallableRequest):
     """
     CesiumJS Story Viewer - Story Configuration Generator
@@ -897,20 +450,14 @@ def get_story(request: https_fn.CallableRequest):
         ndvi_change = ndvi_data.get('change_mean', -0.15)
 
         # ═══════════════════════════════════════════════════════════════
-        # STEP 6: Generate dynamic chapters with Gemini narration
+        # STEP 6: Chapters: fixed wording filled with the measured figures
         # ═══════════════════════════════════════════════════════════════
         location_name = existing_node.get('name', 'Environmental Zone') if existing_node else 'Environmental Zone'
         country = existing_node.get('country', 'Unknown') if existing_node else 'Unknown'
         region = existing_node.get('region', location_name) if existing_node else location_name
 
-        # Generate natural narration with Gemini
-        narrations = _generate_chapter_narrations(
-            location_name=location_name,
-            country=country,
-            metrics=metrics,
-            species_count=len(species_pois),
-            ndvi_change=ndvi_change
-        )
+        # No model writes the narration; each chapter uses its fixed text.
+        narrations = {}
 
         chapters = [
             {
@@ -1165,53 +712,6 @@ def _build_situation_overview(target, intelligence):
         )
 
     return " ".join(parts)
-
-
-def _generate_chapter_narrations(location_name, country, metrics, species_count, ndvi_change):
-    """Generate natural language narrations for each chapter using Gemini"""
-    try:
-        client = genai.Client(api_key=GEMINI_API_KEY.value)
-
-        prompt = f"""
-        You are a nature documentary narrator (like David Attenborough).
-        Generate compelling, emotional narration for a 60-second immersive story about environmental change.
-
-        LOCATION: {location_name}, {country}
-        METRICS:
-        - Risk Score: {metrics['riskScore']}%
-        - Area Affected: {metrics['hectares']} hectares
-        - People Dependent: {metrics['population']:,}
-        - Carbon Stock: {metrics['carbonStock']:,} tonnes
-        - Restoration Cost: ${metrics['restorationCost']:,}
-        - Vegetation Change (NDVI): {ndvi_change * 100:.1f}%
-        - Species at Risk: {species_count}
-
-        Generate narration for 5 chapters. Each should be 2-3 sentences, evocative and informative.
-
-        Return ONLY valid JSON:
-        {{
-            "introduction": "Welcome narration...",
-            "discovery": "Species discovery narration...",
-            "temporal": "What happened narration...",
-            "impact": "Human impact narration...",
-            "restoration": "Hope and restoration narration..."
-        }}
-        """
-
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json"
-            )
-        )
-
-        narrations = json.loads(response.text)
-        return narrations
-
-    except Exception as e:
-        print(f"⚠️ Narration generation failed, using defaults: {e}")
-        return {}
 
 
 @scheduler_fn.on_schedule(schedule="every 24 hours", timeout_sec=540, memory=options.MemoryOption.GB_1)
@@ -1666,7 +1166,7 @@ def get_unity_terrain(request: https_fn.CallableRequest):
 # Publication-quality map generation from environmental data
 # ═══════════════════════════════════════════════════════════════════════
 
-@https_fn.on_call(timeout_sec=540, memory=options.MemoryOption.GB_2, enforce_app_check=False, secrets=[GEMINI_API_KEY, FIRMS_MAP_KEY, GFW_API_KEY])
+@https_fn.on_call(timeout_sec=540, memory=options.MemoryOption.GB_2, enforce_app_check=False, secrets=[FIRMS_MAP_KEY, GFW_API_KEY])
 def generate_cartographic_map(request: https_fn.CallableRequest):
     """
     Generate a publication-quality cartographic map.
@@ -3468,16 +2968,6 @@ _TYPE_PLURAL = {
     "EQ": "earthquakes", "TC": "tropical cyclones", "FL": "floods", "VO": "volcano alerts",
     "DR": "droughts", "WF": "wildfires", "TS": "tsunamis",
 }
-_EDITORIAL_MODEL = "gemini-2.5-flash"
-_EDITORIAL_MAX_WORDS = 90
-_EDITORIAL_ALLOW = {"the", "this", "it", "its", "in", "on", "at", "as", "an", "a",
-                    "gdacs", "ecolens", "usgs", "viirs", "nasa", "firms"}
-_EDITORIAL_BANNED = re.compile(
-    r"\b(cause[sd]?|causing|because|due to|likely|expected?|will|forecast\w*|should|could|may|might|predict\w*)\b",
-    re.I,
-)
-_NUMBER_TOKEN = re.compile(r"[0-9][0-9,]*(?:\.[0-9]+)?")
-_CAP_TOKEN = re.compile(r"\b[A-Z][A-Za-z]+\b")
 _GAZETTEER = None
 _GAZETTEER_LOCK = threading.Lock()
 _ARCHIVE_FIRE_CACHE = {}  # "YYYY-MM-DD" -> [(lon, lat), ...] for the whole archived day
@@ -3828,111 +3318,6 @@ def _reading_paragraphs(d: dict, x: dict, r: dict) -> list:
     return out
 
 
-def _fact_sheet(d: dict, x: dict, r: dict) -> str:
-    """Everything the editorial is allowed to draw on: the GDACS story
-    fields and the reading sentences. The validator checks against it."""
-    lines = [f"Event: {d.get('headline')} (GDACS {d.get('type_label')}, alert level {d.get('alert_level')})"]
-    if d.get("country"):
-        lines.append(f"Country: {d['country']}")
-    if x.get("affected_countries"):
-        lines.append("Affected countries: " + ", ".join(x["affected_countries"]))
-    if d.get("from_date"):
-        lines.append(f"Start: {_dmy(d['from_date'])}")
-    lines.append("Status: " + ("current" if d.get("is_current") else "closed"))
-    sev = d.get("severity_text") or ""
-    if sev and not sev.startswith("Magnitude 0"):
-        lines.append(f"Severity: {sev}")
-    if d.get("population_text"):
-        lines.append(f"Population statement: {d['population_text']}")
-    head = x.get("impact_headline")
-    if isinstance(head, dict) and head.get("description"):
-        lines.append(f"Lead impact report: {_clean_report(head['description'])}"
-                     + (f" ({_dmy(head['date'])})" if head.get("date") else ""))
-    if x.get("affected_area_km2"):
-        lines.append(f"Published affected area: {_fmt_int(x['affected_area_km2'])} km2 ({x.get('affected_area_basis') or ''})")
-    art = x.get("article") or {}
-    if art.get("standfirst"):
-        lines.append("Standfirst: " + art["standfirst"])
-    lines.append("EcoLens reading:")
-    for p in r.get("paragraphs") or []:
-        lines.append("- " + p["text"])
-    return "\n".join(lines)
-
-
-def _sheet_numbers(text: str) -> set:
-    nums = set()
-    for tok in _NUMBER_TOKEN.findall(text):
-        try:
-            nums.add(round(float(tok.replace(",", "")), 6))
-        except ValueError:
-            pass
-    return nums
-
-
-def _validate_editorial(text: str, sheet: str) -> dict:
-    """numbers_ok: every number in the text is a number in the sheet
-    (compared numerically). places_ok: every capitalised word appears in
-    the sheet, bar a few sentence openers and the source names.
-    speculation_ok: no causal, predictive or advisory words."""
-    allowed = _sheet_numbers(sheet)
-    numbers_ok = all(n in allowed for n in _sheet_numbers(text))
-    hay = sheet.casefold()
-    places_ok = all(w.casefold() in _EDITORIAL_ALLOW or w.casefold() in hay for w in _CAP_TOKEN.findall(text))
-    # "12 May" is a date, not a modal verb.
-    speculation_ok = _EDITORIAL_BANNED.search(re.sub(r"\b\d{1,2} May\b", "", text)) is None
-    return {"numbers_ok": numbers_ok, "places_ok": places_ok, "speculation_ok": speculation_ok}
-
-
-def _editorial(d: dict, x: dict, r: dict, errors: list):
-    """At most 90 words relating the sheet's figures to each other, kept
-    only when every check passes. Skipped silently without a Gemini key."""
-    try:
-        api_key = GEMINI_API_KEY.value or ""
-    except Exception:
-        api_key = ""
-    if not api_key:
-        return None
-    sheet = _fact_sheet(d, x, r)
-    prompt = (
-        "Below is a fact sheet for one disaster alert. Write at most "
-        f"{_EDITORIAL_MAX_WORDS} words of plain prose for a local newspaper's disaster wire that only "
-        "relates the listed figures to each other: which is larger, how the counts, areas and distances "
-        "compare, where the alert sits on the wire. Rules: use only numbers and place names that appear "
-        "in the fact sheet, written exactly as they appear there; keep every figure next to the thing it "
-        "counts and the window it covers; add no figure, place, organisation or date that is not in the "
-        "sheet; state no causes, forecasts, expectations, consequences or advice; "
-        "do not use the words cause, because, due to, likely, expected, will, forecast, should, could, "
-        "may, might or predict; no headline, no bullet points, no quotation marks, no preamble. "
-        "Output the prose only.\n\nFACT SHEET\n" + sheet
-    )
-    try:
-        client = genai.Client(api_key=api_key)
-        try:
-            config = types.GenerateContentConfig(
-                temperature=0.2, max_output_tokens=400,
-                thinking_config=types.ThinkingConfig(thinking_budget=0),
-            )
-        except Exception:
-            config = types.GenerateContentConfig(temperature=0.2, max_output_tokens=400)
-        resp = client.models.generate_content(model=_EDITORIAL_MODEL, contents=prompt, config=config)
-        text = re.sub(r"\s+", " ", (resp.text or "")).strip().strip('"')
-    except Exception as ex:
-        errors.append(f"editorial: {type(ex).__name__}: {_scrub(str(ex), api_key)[:120]}")
-        return None
-    if not text:
-        errors.append("editorial: rejected (empty)")
-        return None
-    if len(text.split()) > _EDITORIAL_MAX_WORDS + 10:
-        errors.append("editorial: rejected (length)")
-        return None
-    checks = _validate_editorial(text, sheet)
-    if all(checks.values()):
-        return {"text": text, "model": _EDITORIAL_MODEL, "checks": checks}
-    failed = ", ".join(k[:-3] for k, ok in checks.items() if not ok)
-    errors.append(f"editorial: rejected ({failed})")
-    return None
-
-
 def _ecolens_reading(d: dict, x: dict, all_docs: list) -> dict:
     """The EcoLens reading for one enriched alert (d: the RSS record, x: its
     enrichment, all_docs: every alert on the wire this run). Each block is
@@ -4032,7 +3417,6 @@ def _ecolens_reading(d: dict, x: dict, all_docs: list) -> dict:
         errors.append(f"place: {type(ex).__name__}: {str(ex)[:120]}")
 
     r["paragraphs"] = _reading_paragraphs(d, x, r)
-    r["editorial"] = _editorial(d, x, r, errors)
     return r
 
 
@@ -4231,7 +3615,7 @@ def _refresh_environmental_news(max_enrich: int = 25, workers: int = 4, force: b
     schedule="every 15 minutes",
     timeout_sec=540,
     memory=options.MemoryOption.GB_1,
-    secrets=[FIRMS_MAP_KEY, GEMINI_API_KEY],
+    secrets=[FIRMS_MAP_KEY],
 )
 def refresh_environmental_news(event):
     """Keep `news_feed` in step with the GDACS RSS feed, enriching a bounded
@@ -4239,10 +3623,386 @@ def refresh_environmental_news(event):
     return _refresh_environmental_news(max_enrich=25)
 
 
+# ---------------------------------------------------------------------------
+# GDACS per-event records, copied for the map
+# ---------------------------------------------------------------------------
+# The map's Understand view needs each event's detailed record: wind-zone
+# polygons, the JTWC track, the exposure model and the surge bulletin. The
+# GDACS API answers in 20-90 s when it answers at all, which no reader should
+# wait for. This job copies the raw responses for every current Orange or Red
+# event, and every current tropical cyclone, to the public archive bucket
+# (gdacs/events/<TYPE><ID>.json). The browser reads the copy first and the
+# live API only as a fallback. A failed fetch never overwrites a good copy.
+
+GDACS_API = "https://www.gdacs.org/gdacsapi/api/"
+_GDACS_POLYTYPE = {"FL": "Affected", "WF": "area", "DR": "area", "EQ": "SMPInt", "VO": "area"}
+_EVENT_COPY_INDEX = "gdacs/events/index.json"
+_EVENT_COPY_TIMEOUT = (15, 80)      # connect, read (seconds) per GDACS call
+_EVENT_COPY_REFRESH_H = 3           # same episode: refresh at most every 3 h
+
+
+def _gdacs_json(url: str):
+    import requests
+    resp = requests.get(url, timeout=_EVENT_COPY_TIMEOUT,
+                        headers={"User-Agent": _NEWS_UA, "Accept": "application/json"})
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _read_archive_json(bucket, path: str):
+    """Read a JSON object written by _write_archive_object (gzip or plain)."""
+    import gzip as _gzip
+    try:
+        raw = bucket.blob(f"{ARCHIVE_PREFIX}/{path}").download_as_bytes()
+    except Exception:
+        return None
+    for decode in (lambda b: json.loads(b), lambda b: json.loads(_gzip.decompress(b))):
+        try:
+            return decode(raw)
+        except Exception:
+            continue
+    return None
+
+
+def _copy_one_gdacs_event(bucket, props: dict) -> dict:
+    """Fetch one event's GDACS API responses and write them as one bundle."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    etype = str(props.get("event_type") or "").upper()
+    eid = str(props.get("event_id") or "")
+    started = time.time()
+    ev = _gdacs_json(f"{GDACS_API}events/geteventdata?eventtype={etype}&eventid={eid}")
+    p = ev.get("properties") or {}
+    episode = str(props.get("episode_id") or p.get("episodeid") or "")
+    geom_url = f"{GDACS_API}polygons/getgeometry?eventtype={etype}&eventid={eid}&episodeid={episode}"
+    if etype != "TC" and etype in _GDACS_POLYTYPE:
+        geom_url += f"&polygontype={_GDACS_POLYTYPE[etype]}"
+    parts = {"geometry": geom_url}
+    if etype == "TC":
+        impacts = p.get("impacts") or [{}]
+        res = (impacts[0] or {}).get("resource") or {}
+        if res.get("timeline"):
+            parts["timeline"] = res["timeline"]
+        if res.get("buffer74"):
+            parts["impact"] = res["buffer74"]
+        surge = p.get("cyclonesurge") or [{}]
+        bulletins = (surge[0] or {}).get("data") or []
+        last = next((b for b in bulletins if b.get("last")), bulletins[0] if bulletins else None)
+        if last and last.get("url"):
+            parts["surge"] = last["url"]
+
+    out, errors = {}, {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {k: pool.submit(_gdacs_json, u) for k, u in parts.items()}
+        for k, fut in futures.items():
+            try:
+                out[k] = fut.result()
+            except Exception as ex:
+                out[k] = None
+                errors[k] = str(ex)[:200]
+
+    fetched_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    bundle = {
+        "type": etype, "id": eid, "episode": episode, "fetched_at": fetched_at,
+        "source": GDACS_API, "urls": parts, "errors": errors,
+        "eventdata": ev, "geometry": out.get("geometry"), "timeline": out.get("timeline"),
+        "impact": out.get("impact"), "surge": out.get("surge"),
+    }
+    size = _write_archive_object(bucket, f"gdacs/events/{etype}{eid}.json", bundle,
+                                 cache_control="public, max-age=300")
+    return {"episode": episode, "fetched_at": fetched_at, "bytes": size,
+            "errors": errors, "seconds": round(time.time() - started, 1)}
+
+
+def _copy_gdacs_event_records(budget_s: int = 330) -> str:
+    """Copy the records of the current Orange/Red events and tropical cyclones,
+    most severe first, inside a time budget that leaves room for the calls
+    still running (two GDACS calls of at most 80 s each)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as _FTimeout
+
+    t0 = time.time()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    bucket = storage.bucket(ARCHIVE_BUCKET_NAME)
+    current = _read_archive_json(bucket, "gdacs/current.geojson") or {}
+    index = _read_archive_json(bucket, _EVENT_COPY_INDEX) or {}
+    known = index.get("events") or {}
+
+    wanted, keep = [], {}
+    for feat in current.get("features") or []:
+        p = feat.get("properties") or {}
+        etype = str(p.get("event_type") or "").upper()
+        if not p.get("is_current") or not p.get("event_id"):
+            continue
+        if p.get("alert_level") not in ("Orange", "Red") and etype != "TC":
+            continue
+        key = f"{etype}{p['event_id']}"
+        prev = known.get(key) or {}
+        if prev:
+            keep[key] = prev
+        fresh = False
+        if prev.get("fetched_at") and str(prev.get("episode")) == str(p.get("episode_id")):
+            try:
+                at = datetime.datetime.strptime(prev["fetched_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+                fresh = (now - at).total_seconds() < _EVENT_COPY_REFRESH_H * 3600
+            except Exception:
+                fresh = False
+        if not fresh:
+            wanted.append((key, p))
+    rank = {"Red": 0, "Orange": 1}
+    wanted.sort(key=lambda kp: (rank.get(kp[1].get("alert_level"), 2), -(kp[1].get("score") or 0)))
+
+    copied, failed, skipped = 0, 0, 0
+    pool = ThreadPoolExecutor(max_workers=4)
+    futures = {pool.submit(_copy_one_gdacs_event, bucket, p): key for key, p in wanted}
+    try:
+        for fut in as_completed(futures, timeout=max(30, budget_s - (time.time() - t0))):
+            key = futures[fut]
+            try:
+                keep[key] = fut.result()
+                copied += 1
+            except Exception as ex:
+                failed += 1
+                entry = dict(keep.get(key) or {})
+                entry["last_error"] = str(ex)[:200]
+                entry["last_error_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+                keep[key] = entry
+    except _FTimeout:
+        skipped = sum(1 for f in futures if not f.done())
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+    _write_archive_object(bucket, _EVENT_COPY_INDEX,
+                          {"updated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "events": keep},
+                          cache_control="public, max-age=120")
+    summary = (f"[gdacs-copy] {len(wanted)} due, {copied} copied, {failed} failed, "
+               f"{skipped} left for the next run, {round(time.time() - t0)} s")
+    print(summary)
+    return summary
+
+
+@scheduler_fn.on_schedule(
+    schedule="every 30 minutes",
+    timeout_sec=540,
+    memory=options.MemoryOption.MB_512,
+)
+def copy_gdacs_event_records(event):
+    """Copy the detailed GDACS record of each current Orange/Red event and each
+    tropical cyclone into the public archive, so the map never waits on GDACS."""
+    return _copy_gdacs_event_records()
+
+
+# ---------------------------------------------------------------------------
+# Volcanic ash clouds: the aviation ash warnings (international SIGMETs for
+# volcanic ash, issued by the Volcanic Ash Advisory Centres' meteorological
+# offices) from aviationweather.gov. The feed sends no CORS header, so the
+# map cannot read it directly; this copies it into the public archive.
+# ---------------------------------------------------------------------------
+
+_ASH_URL = "https://aviationweather.gov/api/data/isigmet?format=geojson&hazard=va"
+_ASH_PATH = "ash/current.geojson"
+
+
+def _ash_volcano_name(props: dict) -> str:
+    """'ERUPTION MT SEMERU' -> 'Semeru'; falls back to the name in the raw text."""
+    q = str(props.get("qualifier") or "").strip()
+    raw = str(props.get("rawSigmet") or "").replace("\n", " ")
+    name = re.sub(r"^(ERUPTION\s+)?(MT\.?\s+|MOUNT\s+|VOLCAN\s+)?", "", q, flags=re.I).strip() if q and q.lower() != "none" else ""
+    if not name:
+        m = re.search(r"\bVA\s+(?:CLD\s+)?(?:ERUPTION\s+)?(?:MT\.?\s+|MOUNT\s+)?(?:VOLCAN\s+)?([A-Z][A-Z' -]{2,30}?)\s+(?:PSN|LOC|VA CLD)", raw)
+        name = m.group(1).strip() if m else ""
+    return name.title() if name else ""
+
+
+def _copy_ash_warnings() -> str:
+    import requests
+    resp = requests.get(_ASH_URL, timeout=(15, 40), headers={"User-Agent": _NEWS_UA, "Accept": "application/geo+json"})
+    resp.raise_for_status()
+    src = resp.json()
+    feats = []
+    for f in src.get("features") or []:
+        p = f.get("properties") or {}
+        g = f.get("geometry") or {}
+        if g.get("type") not in ("Polygon", "MultiPolygon"):
+            continue
+        series = str(p.get("seriesId") or "")
+        top_ft = p.get("top")
+        feats.append({"type": "Feature", "geometry": g, "properties": {
+            "volcano": _ash_volcano_name(p),
+            # a series id ending in F is the forecast position of the same cloud
+            "kind": "forecast" if series.endswith("F") else "observed",
+            "top_m": round(float(top_ft) * 0.3048, -2) if isinstance(top_ft, (int, float)) else None,
+            "base_m": round(float(p.get("base") or 0) * 0.3048, -2),
+            "valid_from": p.get("validTimeFrom"), "valid_to": p.get("validTimeTo"),
+            "region": p.get("firName"), "issuer": p.get("icaoId"), "series": series,
+            "moving": " ".join(str(x) for x in (p.get("dir"), p.get("spd") and f"{p.get('spd')} kt") if x),
+            "raw": p.get("rawSigmet"),
+        }})
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = {"type": "FeatureCollection", "features": feats, "fetched_at": now,
+           "source": "Aviation volcanic-ash warnings (international SIGMETs), aviationweather.gov, copied by EcoLens every 30 minutes"}
+    _write_archive_object(storage.bucket(ARCHIVE_BUCKET_NAME), _ASH_PATH, out, cache_control="public, max-age=300")
+    summary = f"[ash-copy] {len(feats)} ash-cloud areas copied at {now}"
+    print(summary)
+    return summary
+
+
+@scheduler_fn.on_schedule(
+    schedule="every 30 minutes",
+    timeout_sec=120,
+    memory=options.MemoryOption.MB_256,
+)
+def copy_ash_warnings(event):
+    """Copy the current aviation volcanic-ash warnings into the public archive."""
+    return _copy_ash_warnings()
+
+
+@scheduler_fn.on_schedule(
+    schedule="every 60 minutes",
+    timeout_sec=540,
+    memory=options.MemoryOption.GB_1,
+)
+def refresh_disaster_news(event):
+    """News tab: collect the day's disaster articles into
+    archive/v1/news/feed.json, with a satellite picture of each place.
+    Articles are never removed, so the feed is also the archive."""
+    from disaster_news import collect
+    from firebase_admin import storage
+
+    bucket = storage.bucket(ARCHIVE_BUCKET_NAME)
+    old = bucket.blob(f"{ARCHIVE_PREFIX}/news/feed.json")
+    # If the old feed cannot be read this stops here: starting again from
+    # nothing would wipe the archive.
+    if old.exists():
+        previous = json.loads(old.download_as_bytes())
+    else:
+        with open(os.path.join(os.path.dirname(__file__), "data", "disaster_news_seed.json"), encoding="utf-8") as f:
+            previous = json.load(f)
+
+    def save(name, data):
+        blob = bucket.blob(f"{ARCHIVE_PREFIX}/news/img/{name}")
+        blob.cache_control = "public, max-age=31536000, immutable"
+        blob.upload_from_string(data, content_type="image/jpeg")
+        return "img/" + name
+
+    feed = collect(previous, save)
+    _write_archive_object(bucket, "news/feed.json", feed, cache_control="public, max-age=300")
+
+
+# ---------------------------------------------------------------------------
+# ReliefWeb (UN OCHA): the disasters recorded for a country and the latest
+# reports on the main one. Every call needs an appname ReliefWeb has approved;
+# it is read from RELIEFWEB_APPNAME in functions/.env (git-ignored). Answers are
+# kept in the public archive for 12 hours (archive/v1/reliefweb/<country>.json),
+# which the map reads first, so ReliefWeb sees one call per country per 12 h.
+# ---------------------------------------------------------------------------
+
+_RW_API = "https://api.reliefweb.int/v2/"
+_RW_TYPE = {"Drought": "DR", "Flood": "FL", "Flash Flood": "FL", "Wild Fire": "WF", "Earthquake": "EQ",
+            "Tropical Cyclone": "TC", "Volcano": "VO", "Tsunami": "TS", "Storm Surge": "TC"}
+_RW_MEM = {}
+
+
+def _rw_slug(country: str) -> str:
+    """Same file name the map asks for: accents dropped, then non-alphanumerics to dashes."""
+    import unicodedata
+    plain = "".join(ch for ch in unicodedata.normalize("NFD", country.lower()) if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:60]
+
+
+def _rw_plain(md: str, n: int = 260) -> str:
+    t = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", md or "")
+    t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"[#*_>|`]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t if len(t) <= n else re.sub(r"\s+\S*$", "", t[:n]) + "…"
+
+
+def _reliefweb_country(country: str, appname: str) -> dict:
+    import requests
+
+    def call(path, payload):
+        r = requests.post(f"{_RW_API}{path}?appname={appname}", json=payload, timeout=(10, 30),
+                          headers={"User-Agent": _NEWS_UA})
+        if r.status_code in (400, 403):
+            raise PermissionError(f"ReliefWeb refused the appname (HTTP {r.status_code})")
+        r.raise_for_status()
+        return r.json()
+
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=3 * 365)).strftime("%Y-%m-%d")
+    d = call("disasters", {"filter": {"field": "country.name", "value": country}, "preset": "latest", "limit": 30,
+                           "fields": {"include": ["name", "status", "date.event", "date.created", "primary_type.name",
+                                                  "type.name", "glide", "url", "country.name"]}})
+    disasters = []
+    for x in d.get("data") or []:
+        f = x.get("fields") or {}
+        t = (f.get("primary_type") or {}).get("name") or ((f.get("type") or [{}])[0] or {}).get("name") or ""
+        date = str((f.get("date") or {}).get("event") or (f.get("date") or {}).get("created") or "")[:10]
+        status = f.get("status") or ""
+        if date < since and status not in ("current", "alert"):
+            continue
+        disasters.append({"id": x.get("id"), "name": f.get("name") or "", "status": status, "date": date, "type": t,
+                          "hazard": _RW_TYPE.get(t), "glide": f.get("glide") or "", "url": f.get("url") or "",
+                          "countries": [c.get("name") for c in (f.get("country") or []) if c.get("name")]})
+    top = next((x for x in disasters if x["status"] in ("alert", "current")), disasters[0] if disasters else None)
+    reports = []
+    if top:
+        try:
+            r = call("reports", {"filter": {"field": "disaster.id", "value": int(top["id"])}, "preset": "latest", "limit": 3,
+                                 "fields": {"include": ["title", "url", "date.created", "source.shortname", "source.name",
+                                                        "format.name", "body"]}})
+            for x in r.get("data") or []:
+                f = x.get("fields") or {}
+                reports.append({"title": f.get("title") or "", "url": f.get("url") or "",
+                                "date": str((f.get("date") or {}).get("created") or "")[:10],
+                                "source": ", ".join(s.get("shortname") or s.get("name") or "" for s in (f.get("source") or [])),
+                                "format": ((f.get("format") or [{}])[0] or {}).get("name") or "",
+                                "excerpt": _rw_plain(f.get("body") or "")})
+        except PermissionError:
+            raise
+        except Exception as ex:
+            print(f"[reliefweb] reports for {top['id']}: {ex}")
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"country": country, "disasters": disasters, "latest": {"disaster": top, "reports": reports} if top else None,
+            "at": now, "source": "ReliefWeb (UN OCHA), copied by EcoLens"}
+
+
+@https_fn.on_request(
+    timeout_sec=60,
+    memory=options.MemoryOption.MB_256,
+    cors=options.CorsOptions(cors_origins="*", cors_methods=["get", "options"]),
+)
+def reliefweb_country(request: https_fn.Request) -> https_fn.Response:
+    """GET ?country=<English name> → the country's ReliefWeb disasters and latest reports (cached 12 h)."""
+    country = (request.args.get("country") or "").strip()[:80]
+    hdr = {"Content-Type": "application/json", "Cache-Control": "public, max-age=3600"}
+    if not country:
+        return https_fn.Response(json.dumps({"error": "country is missing"}), status=400, headers=hdr)
+    appname = (os.environ.get("RELIEFWEB_APPNAME") or "").strip()
+    if not appname:
+        return https_fn.Response(json.dumps({"disabled": True, "why": "RELIEFWEB_APPNAME is not set"}), status=200, headers=hdr)
+    key = _rw_slug(country)
+    hit = _RW_MEM.get(key)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return https_fn.Response(hit[1], status=200, headers=hdr)
+    try:
+        out = _reliefweb_country(country, appname)
+    except PermissionError as ex:
+        return https_fn.Response(json.dumps({"disabled": True, "why": str(ex)}), status=200, headers=hdr)
+    except Exception as ex:
+        return https_fn.Response(json.dumps({"error": str(ex)[:200]}), status=502, headers=hdr)
+    body = json.dumps(out, separators=(",", ":"))
+    _RW_MEM[key] = (time.time(), body)
+    try:
+        _write_archive_object(storage.bucket(ARCHIVE_BUCKET_NAME), f"reliefweb/{key}.json", out, cache_control="public, max-age=3600")
+    except Exception as ex:
+        print(f"[reliefweb] archive write: {ex}")
+    return https_fn.Response(body, status=200, headers=hdr)
+
+
 @https_fn.on_request(
     timeout_sec=900,
     memory=options.MemoryOption.GB_1,
-    secrets=["ADMIN_TRIGGER_TOKEN", FIRMS_MAP_KEY, GEMINI_API_KEY],
+    secrets=["ADMIN_TRIGGER_TOKEN", FIRMS_MAP_KEY],
 )
 def refresh_news_now(request):
     """Force a refresh. Closed unless the caller presents ADMIN_TRIGGER_TOKEN

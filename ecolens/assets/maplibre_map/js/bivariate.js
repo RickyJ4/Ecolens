@@ -70,7 +70,17 @@ const Bivariate = (function () {
         const t2 = counts[Math.floor(2 * counts.length / 3)];
         const fireClass = (n) => (n > t2 ? 2 : n > t1 ? 1 : 0);
 
-        const pip = droughtFeatures.length ? S.pointInPolygonIndex(drought) : null;
+        // USDM classes nest — a point in D4 is also inside D0, D1, D2 and
+        // D3. The index returns its first hit and the layer is ordered D0
+        // first so D4 renders on top, so query a reversed copy: severest
+        // first means the first hit is the true class. Reading the render
+        // order straight through reported every drought as D0.
+        const pip = droughtFeatures.length
+            ? S.pointInPolygonIndex({
+                type: 'FeatureCollection',
+                features: [...droughtFeatures].reverse(),
+            })
+            : null;
 
         const fc = S.toGeoJSON(cells, { cellKm: CELL_KM });
         for (let i = 0; i < fc.features.length; i++) {

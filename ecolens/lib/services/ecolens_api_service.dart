@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 /// - calculate_carbon_credits
 /// - Firestore subscription to live_deforestation_alerts
 class EcoLensApiService {
-  final _functions = FirebaseFunctions.instance;
+  late final _functions = FirebaseFunctions.instance;
 
   // ═══════════════════════════════════════════════════════════════
   // Feature #3: Restoration Success Predictor

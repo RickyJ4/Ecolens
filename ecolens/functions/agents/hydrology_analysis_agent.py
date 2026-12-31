@@ -2,7 +2,8 @@
 Hydrology Analysis Agent - Layer 11
 
 Water features:
-- Detected via Gemini AI with Google Search grounding (semi-real, model-mediated)
+- Mapped features from OpenStreetMap (Overpass API): rivers, canals and lakes
+  within 20 km, streams within 5 km. None mapped means none listed.
 
 Water stress / precipitation / seasonality:
 - Pulled from Open-Meteo Historical Weather API
@@ -24,7 +25,7 @@ HISTORICAL_YEARS = 10  # how many years of historical precipitation to fetch
 class HydrologyAnalysisAgent:
     """
     Analyzes water resources and accessibility using:
-    - Gemini AI for nearby water feature detection
+    - OpenStreetMap (Overpass) for nearby mapped water features
     - Open-Meteo for real precipitation history (no lookup tables)
     """
 
@@ -90,201 +91,41 @@ class HydrologyAnalysisAgent:
             print(f"❌ Hydrology analysis error: {e}")
             return self._unavailable_response(str(e), lat, lng, habitat_type)
 
+    OVERPASS_ENDPOINTS = ("https://overpass-api.de/api/interpreter",
+                          "https://overpass.kumi.systems/api/interpreter")
+
     def _fetch_water_features(self, lat: float, lng: float) -> dict:
-        """
-        Query water features using Gemini AI with geographic knowledge.
-        More reliable than Overpass API which often times out.
-        """
-        try:
-            import os
-            from google import genai
-            from google.genai import types
-            import json
-            import re
-
-            client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-
-            prompt = f"""Analyze water resources near coordinates {lat}, {lng}.
-
-Identify the nearest rivers, lakes, streams, or water bodies within 20km.
-For each water feature, provide:
-1. Name (if known, otherwise describe location)
-2. Type (river, lake, stream, reservoir, wetland)
-3. Approximate distance in km from the coordinates
-4. Whether it's permanent (year-round) or seasonal
-
-Return ONLY valid JSON in this exact format:
-{{
-    "water_features": [
-        {{
-            "name": "Name of water body",
-            "type": "river",
-            "distance_km": 2.5,
-            "permanent": true
-        }}
-    ],
-    "region_info": {{
-        "major_watershed": "Name of watershed/basin",
-        "water_availability": "abundant"
-    }}
-}}
-
-Be accurate based on geographic knowledge. List up to 5 nearest water features."""
-
-            print(f"   🧠 Querying Gemini for water features at {lat}, {lng}...")
-            
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    tools=[types.Tool(google_search=types.GoogleSearch())]
-                )
-            )
-            
-            # Parse JSON response
-            text = response.text
-            json_match = re.search(r'```json\s*(.*?)\s*```', text, re.DOTALL)
-            if json_match:
-                json_str = json_match.group(1)
-            else:
-                json_match = re.search(r'\{.*\}', text, re.DOTALL)
-                json_str = json_match.group(0) if json_match else "{}"
-            
-            data = json.loads(json_str)
-            water_features = data.get('water_features', [])
-            
-            if water_features:
-                # Convert to internal format
-                elements = []
-                for i, feat in enumerate(water_features):
-                    elements.append({
-                        "type": "way",
-                        "id": 900000 + i,
-                        "center": {"lat": lat, "lon": lng},
-                        "tags": {
-                            "waterway": feat.get('type', 'river'),
-                            "name": feat.get('name', 'Unknown'),
-                            "source": "gemini",
-                            "distance_km": feat.get('distance_km', 0),
-                            "permanent": "yes" if feat.get('permanent', True) else "no"
-                        }
-                    })
-                
-                print(f"   ✅ Gemini found {len(elements)} water feature(s)")
-                return {
-                    "elements": elements,
-                    "source": "gemini",
-                    "region_info": data.get('region_info', {})
-                }
-            else:
-                print("   ⚠️ No water features identified")
-                return {"elements": [], "source": "gemini"}
-                
-        except Exception as e:
-            print(f"   ❌ Water analysis error: {e}")
-            return {"elements": [], "error": str(e)}
-    
-    def _get_major_rivers_fallback(self, lat: float, lng: float) -> dict:
-        """
-        Use Gemini with Google Maps grounding to identify water features
-        when OSM Overpass API fails
-        """
-        try:
-            import os
-            from google import genai
-            from google.genai import types
-
-            client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-
-            prompt = f"""Analyze the water resources at coordinates {lat}, {lng}.
-
-Using your knowledge and Google Maps, identify:
-1. The nearest major river, lake, or water body to these coordinates
-2. The approximate distance in km from this point to the nearest significant water source
-3. Whether this water source is permanent (year-round) or seasonal
-4. The name of the water body if known
-
-Respond in this exact JSON format:
-{{
-    "water_features": [
-        {{
-            "name": "Name of water body",
-            "type": "river|lake|stream|reservoir",
-            "distance_km": 5.2,
-            "permanent": true,
-            "description": "Brief description"
-        }}
-    ],
-    "region_hydrology": {{
-        "description": "Brief description of regional water availability",
-        "major_watershed": "Name of watershed/basin if known",
-        "water_availability": "abundant|moderate|limited|scarce"
-    }}
-}}
-
-Be accurate - use your geographic knowledge. If this is the Amazon region, identify nearby rivers. If this is an arid region, note the scarcity."""
-
-            print("   🧠 Using Gemini to analyze water features...")
-            
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    tools=[types.Tool(google_search=types.GoogleSearch())]
-                )
-            )
-            
-            # Parse response
-            import json
-            import re
-            
-            text = response.text
-            json_match = re.search(r'```json\s*(.*?)\s*```', text, re.DOTALL)
-            if json_match:
-                json_str = json_match.group(1)
-            else:
-                json_match = re.search(r'\{.*\}', text, re.DOTALL)
-                json_str = json_match.group(0) if json_match else "{}"
-            
-            data = json.loads(json_str)
-            water_features = data.get('water_features', [])
-            
-            if water_features:
-                # Convert to OSM-like format
-                elements = []
-                for i, feat in enumerate(water_features):
-                    elements.append({
-                        "type": "way",
-                        "id": 900000 + i,
-                        "center": {"lat": lat, "lon": lng},
-                        "tags": {
-                            "waterway": feat.get('type', 'river'),
-                            "name": feat.get('name', 'Unknown'),
-                            "source": "gemini_analysis",
-                            "distance_km": feat.get('distance_km', 0),
-                            "permanent": "yes" if feat.get('permanent', True) else "no"
-                        }
-                    })
-                
-                print(f"   ✅ Gemini identified {len(elements)} water feature(s)")
-                return {
-                    "elements": elements,
-                    "source": "gemini_analysis",
-                    "region_hydrology": data.get('region_hydrology', {})
-                }
-            else:
-                print("   ⚠️ Gemini found no water features")
-                return {"elements": [], "source": "gemini_analysis"}
-                
-        except Exception as e:
-            print(f"   ❌ Gemini water analysis failed: {e}")
-            return {"elements": [], "error": str(e)}
+        """Water features from OpenStreetMap (Overpass): rivers, canals and
+        lakes within 20 km, streams within 5 km. Mapped features only; an
+        empty answer means none is mapped, never a guessed river."""
+        q = (
+            "[out:json][timeout:50];("
+            f'way["waterway"~"^(river|canal)$"](around:20000,{lat},{lng});'
+            f'relation["waterway"="river"](around:20000,{lat},{lng});'
+            f'way["waterway"="stream"](around:5000,{lat},{lng});'
+            f'way["natural"="water"](around:20000,{lat},{lng});'
+            f'relation["natural"="water"](around:20000,{lat},{lng});'
+            ");out center tags 1500;"
+        )
+        last_error = None
+        for url in self.OVERPASS_ENDPOINTS:
+            try:
+                resp = requests.post(url, data={"data": q}, timeout=(10, 60),
+                                     headers={"User-Agent": "EcoLens/1.0 (+https://ecolenswebapp.web.app)"})
+                resp.raise_for_status()
+                data = resp.json()
+                print(f"   🗺️ OSM water features: {len(data.get('elements', []))} from {url}")
+                return {"elements": data.get("elements", []), "source": "osm", "endpoint": url}
+            except Exception as e:
+                last_error = str(e)
+                print(f"   ⚠️ Overpass {url} failed: {e}")
+        return {"elements": [], "error": last_error or "no Overpass endpoint answered"}
 
     def _parse_water_features(self, osm_data: dict, center_lat: float, center_lng: float) -> list:
         """
         Extract water features and calculate distances
         Filters out features outside search radius
-        Handles both OSM data and Gemini-analyzed data
+        (OpenStreetMap elements with a center)
         """
         features = []
         seen_ids = set()
@@ -312,28 +153,19 @@ Be accurate - use your geographic knowledge. If this is the Amazon region, ident
             else:
                 continue  # Skip if no coordinates
             
-            # Check if distance is pre-computed (from Gemini)
-            if 'distance_km' in tags:
-                distance_km = float(tags.get('distance_km', 0))
-            else:
-                # Calculate distance using haversine
-                distance_km = self._haversine_distance(
-                    center_lat, center_lng,
-                    feat_lat, feat_lng
-                )
+            distance_km = self._haversine_distance(
+                center_lat, center_lng,
+                feat_lat, feat_lng
+            )
             
-            # FILTER: Skip features outside the search radius (unless from Gemini)
-            if distance_km > self.SEARCH_RADIUS_KM and 'source' not in tags:
+            # FILTER: Skip features outside the search radius
+            if distance_km > self.SEARCH_RADIUS_KM:
                 continue
             
             # Classify size and permanence
             size = self._classify_waterway_size(waterway_type, tags)
             
-            # Handle permanent tag from both OSM and Gemini
-            if 'permanent' in tags:
-                permanent = tags.get('permanent') == 'yes' or tags.get('permanent') == True
-            else:
-                permanent = self._is_permanent(tags)
+            permanent = self._is_permanent(tags)
             
             features.append({
                 "name": name,
@@ -342,7 +174,7 @@ Be accurate - use your geographic knowledge. If this is the Amazon region, ident
                 "size": size,
                 "permanent": permanent,
                 "coordinates": {"lat": feat_lat, "lng": feat_lng},
-                "source": tags.get('source', 'osm')
+                "source": "OpenStreetMap"
             })
         
         # Sort by distance

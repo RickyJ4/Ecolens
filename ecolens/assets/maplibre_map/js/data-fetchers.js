@@ -113,7 +113,9 @@ const DataFetchers = (() => {
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
             const response = await fetch(url, { ...options, signal: controller.signal });
-            clearTimeout(timer);
+            // The timer keeps running while the body downloads, so a transfer
+            // that stalls half-way is cut off too. Aborting a finished one
+            // does nothing.
             if (!response.ok) {
                 throw new Error(`HTTP ${response.status}: ${response.statusText}`);
             }
@@ -132,10 +134,10 @@ const DataFetchers = (() => {
     const FIRE_CACHE_TTL = 5 * 60 * 1000;
 
     /**
-     * Fetch active fire hotspots from NASA FIRMS (VIIRS) or NIFC fallback.
-     *
-     * Primary: NASA FIRMS CSV API for VIIRS SNPP near-real-time data (last 24h).
-     * Fallback: NIFC WFIGS Interagency Fire Perimeters (ArcGIS FeatureServer).
+     * Fetch active fire hotspots from NASA FIRMS (VIIRS), through the EcoLens
+     * proxy. There is no stand-in source: when FIRMS does not answer the
+     * result says so (metadata.failed) and no other data set is dressed up
+     * as satellite detections.
      *
      * @param {Array<number>} bbox - Optional [west, south, east, north]
      * @returns {Promise<object>} GeoJSON FeatureCollection
@@ -170,6 +172,12 @@ const DataFetchers = (() => {
             const fc = await response.json();
             const features = (fc && fc.features) || [];
             if (features.length > 0) {
+                // how old each detection is (acq_time is HHMM in UTC)
+                features.forEach(f => {
+                    const pr = f.properties || {}, t = String(pr.acq_time || '0').padStart(4, '0');
+                    const ms = Date.parse((pr.acq_date || '') + 'T' + t.slice(0, 2) + ':' + t.slice(2) + ':00Z');
+                    pr.age_h = isFinite(ms) ? Math.max(0, (Date.now() - ms) / 3600000) : null;
+                });
                 fc.metadata = { ...(fc.metadata || {}), coverage_days: proxyDays };
                 setCache(cacheKey, fc);
                 const meta = fc.metadata || {};
@@ -181,75 +189,11 @@ const DataFetchers = (() => {
             console.warn('[DataFetchers] FIRMS proxy fetch failed:', err.message);
         }
 
-        // --- Fallback: NIFC WFIGS ArcGIS FeatureServer ---
-        // NIFC returns polygon perimeters — the fires-source is configured for POINT
-        // clustering, so we must reduce each polygon to its centroid before emitting.
-        try {
-            let nifsUrl = 'https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/WFIGS_Interagency_Perimeters/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson&resultRecordCount=2000';
-            if (bbox) {
-                nifsUrl += `&geometry=${bbox[0]},${bbox[1]},${bbox[2]},${bbox[3]}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects`;
-            }
-            console.log('[DataFetchers] fetchActiveFires: calling NIFC fallback...');
-            const response = await safeFetch(nifsUrl, {}, 25000);
-            const geojson = await response.json();
-            console.log('[DataFetchers] NIFC raw features:', geojson.features?.length || 0);
-
-            // Reduce polygons → centroid points, and normalize properties.
-            const pointFeatures = (geojson.features || [])
-                .map(f => {
-                    const centroid = polygonCentroid(f.geometry);
-                    if (!centroid) return null;
-                    const p = f.properties || {};
-                    return {
-                        type: 'Feature',
-                        geometry: { type: 'Point', coordinates: centroid },
-                        properties: {
-                            brightness: 350,
-                            brightness_temp: 350,
-                            confidence: 'high',
-                            satellite: 'NIFC',
-                            acq_date: p.FireDiscoveryDateTime
-                                ? new Date(p.FireDiscoveryDateTime).toISOString().split('T')[0]
-                                : '',
-                            frp: p.DailyAcres ? p.DailyAcres * 0.5 : 50,
-                            fire_name: p.IncidentName || 'Unknown',
-                            acres: p.GISAcres || p.DailyAcres || 0,
-                            cause: p.FireCause || 'Unknown',
-                            hazard_type: 'fire',
-                        },
-                    };
-                })
-                .filter(Boolean);
-
-            // NIFC is USA-only. We do NOT pad with synthetic global fires —
-            // honest partial coverage is better than fabricated hotspots.
-            const fc = {
-                type: 'FeatureCollection',
-                features: pointFeatures,
-                metadata: { source: 'NIFC WFIGS', coverage_days: requestedDays, coverage_note: 'USA current fire perimeters' },
-            };
-            setCache(cacheKey, fc);
-            console.log(`[DataFetchers] NIFC: ${pointFeatures.length} US fire centroids (USA-only — FIRMS needed for global)`);
-            return fc;
-        } catch (err) {
-            console.warn('[DataFetchers] NIFC fallback failed:', err.message);
-        }
-
-        // --- Last resort: global demo samples only ---
-        const sampleFires = generateSampleFires();
-        setCache(cacheKey, sampleFires);
-        console.log(`[DataFetchers] Using ${sampleFires.features.length} demo fire samples (no live source available)`);
-        return sampleFires;
+        return failedFC();
     };
 
-    /**
-     * Empty fire FeatureCollection used only when no verified source is reachable.
-     * We intentionally do NOT fabricate synthetic "indicative" fires — empty is
-     * the honest answer. Global coverage requires a working FIRMS API key.
-     */
-    const generateSampleFires = () => {
-        return { type: 'FeatureCollection', features: [] };
-    };
+    /** What a fetcher returns when its source did not answer. Never cached. */
+    const failedFC = () => ({ type: 'FeatureCollection', features: [], metadata: { failed: true } });
 
     // ==========================================================
     //  FLOOD ALERTS
@@ -259,7 +203,12 @@ const DataFetchers = (() => {
     const FLOOD_CACHE_TTL = 15 * 60 * 1000;
 
     /**
-     * Fetch flood alert data from NOAA National Water Prediction Service gauges.
+     * Fetch active NWS flood alert areas (warnings, advisories, watches).
+     *
+     * These are the polygons the forecast offices issued. A warning area is
+     * where flooding is happening or imminent; a watch area is a whole region
+     * where conditions are favourable. Neither is a surveyed flood extent, and
+     * the layer says so on every feature.
      *
      * @param {Array<number>} bbox - Optional [west, south, east, north]
      * @returns {Promise<object>} GeoJSON FeatureCollection
@@ -286,7 +235,18 @@ const DataFetchers = (() => {
                     const p = a.properties || {};
                     const event = (p.event || '').toLowerCase();
                     const sev = (p.severity || '').toLowerCase();
-                    const status = event.includes('flash') ? 'major'
+                    // A watch says conditions are favourable and is issued
+                    // over a whole region; a warning says it is happening, here.
+                    // They must never share a colour. Until 2026-09-24 any event
+                    // whose name contained "flash" — watches included — was
+                    // painted as major flooding across the entire watch area.
+                    const isWatch = event.includes('watch');
+                    const isAdvisory = event.includes('advisory');
+                    const alertClass = isWatch ? 'watch'
+                                     : isAdvisory ? 'advisory'
+                                     : 'warning';
+                    const status = (isWatch || isAdvisory) ? 'action'
+                                 : event.includes('flash') ? 'major'
                                  : sev === 'extreme' ? 'major'
                                  : sev === 'severe' ? 'moderate'
                                  : sev === 'moderate' ? 'minor'
@@ -303,6 +263,12 @@ const DataFetchers = (() => {
                             gauge_id: p.id || '',
                             name: p.event || 'Flood alert',
                             status,
+                            alert_class: alertClass,
+                            // What the polygon actually delineates, so nothing
+                            // downstream can call a watch area "flooded".
+                            area_basis: alertClass === 'warning'
+                                ? 'Area under an NWS warning, as issued. Not a surveyed flood extent.'
+                                : 'Area under an NWS ' + alertClass + ' — conditions are favourable somewhere inside it. Nothing here is reported as flooded.',
                             severity: p.severity || 'Unknown',
                             certainty: p.certainty || '',
                             urgency: p.urgency || '',
@@ -327,12 +293,14 @@ const DataFetchers = (() => {
             }
         } catch (err) {
             console.warn('[DataFetchers] NOAA NWS flood alerts fetch failed:', err.message);
+            return failedFC();
         }
 
-        // --- Generate sample flood data ---
-        const sampleFloods = generateSampleFloods();
-        setCache(cacheKey, sampleFloods);
-        return sampleFloods;
+        // No reachable source means no flood layer. It does not mean
+        // eleven invented gauges with invented stages, which is what this
+        // returned until 2026-09-24 — cached and drawn exactly like real
+        // NWS geometry.
+        return emptyFC();
     };
 
     /** Map flood status string to a normalized value */
@@ -351,76 +319,6 @@ const DataFetchers = (() => {
         return { major: 3, moderate: 2, minor: 1, action: 0.5, normal: 0 }[s] || 0;
     };
 
-    /** Get buffer radius in degrees based on flood severity */
-    const getFloodBufferRadius = (status) => {
-        const s = normalizeFloodStatus(status);
-        return { major: 0.15, moderate: 0.1, minor: 0.06, action: 0.04, normal: 0.02 }[s] || 0.03;
-    };
-
-    /**
-     * Create a rough circular polygon (12 sides) around a point.
-     * @param {number} lng
-     * @param {number} lat
-     * @param {number} radiusDeg - Radius in degrees
-     * @returns {object} GeoJSON Polygon geometry
-     */
-    const createBufferPolygon = (lng, lat, radiusDeg) => {
-        const sides = 12;
-        const coords = [];
-        for (let i = 0; i <= sides; i++) {
-            const angle = (i / sides) * 2 * Math.PI;
-            coords.push([
-                lng + radiusDeg * Math.cos(angle) / Math.cos(lat * Math.PI / 180),
-                lat + radiusDeg * Math.sin(angle)
-            ]);
-        }
-        return { type: 'Polygon', coordinates: [coords] };
-    };
-
-    /** Generate sample flood zones for demo */
-    const generateSampleFloods = () => {
-        // Global flood-prone locations across all continents
-        const locations = [
-            // Asia
-            { lng: 90.40, lat: 23.81, name: 'Dhaka Meghna River, Bangladesh', status: 'major', stage: 19.5 },
-            { lng: 67.99, lat: 27.20, name: 'Sindh Indus River, Pakistan', status: 'major', stage: 22.1 },
-            { lng: 85.32, lat: 27.72, name: 'Kathmandu Bagmati, Nepal', status: 'moderate', stage: 11.3 },
-            // Europe
-            { lng: 7.10, lat: 50.53, name: 'Ahr Valley, Germany', status: 'moderate', stage: 14.8 },
-            { lng: -0.47, lat: 39.47, name: 'Valencia Turia, Spain', status: 'minor', stage: 8.2 },
-            // Africa
-            { lng: 32.58, lat: 15.60, name: 'Khartoum Blue Nile, Sudan', status: 'major', stage: 17.6 },
-            { lng: 27.50, lat: -11.68, name: 'Lubumbashi River, DRC', status: 'moderate', stage: 10.4 },
-            // Americas
-            { lng: -90.07, lat: 29.95, name: 'New Orleans Mississippi, USA', status: 'moderate', stage: 17.2 },
-            { lng: -95.37, lat: 29.76, name: 'Houston Bayou, USA', status: 'minor', stage: 12.8 },
-            { lng: -43.17, lat: -22.91, name: 'Rio de Janeiro, Brazil', status: 'minor', stage: 9.1 },
-            // Oceania
-            { lng: 152.95, lat: -27.56, name: 'Brisbane River, Australia', status: 'action', stage: 7.5 },
-        ];
-
-        const features = locations.map(loc => {
-            const radius = getFloodBufferRadius(loc.status);
-            return {
-                type: 'Feature',
-                geometry: createBufferPolygon(loc.lng, loc.lat, radius),
-                properties: {
-                    gauge_id: `SAMPLE_${loc.name.replace(/\s+/g, '_')}`,
-                    name: loc.name,
-                    status: loc.status,
-                    stage: loc.stage,
-                    flow: Math.round(Math.random() * 50000 + 5000),
-                    risk_level: floodStatusToRisk(loc.status),
-                    hazard_type: 'flood',
-                    point_lng: loc.lng,
-                    point_lat: loc.lat
-                }
-            };
-        });
-
-        return { type: 'FeatureCollection', features };
-    };
-
     // ==========================================================
     //  DROUGHT DATA
     // ==========================================================
@@ -433,128 +331,81 @@ const DataFetchers = (() => {
      *
      * @returns {Promise<object>} GeoJSON FeatureCollection
      */
+    /**
+     * Official US Drought Monitor classes, as the published polygons.
+     *
+     * The USDM releases one shapefile a week (Thursday mornings) holding five
+     * nested MultiPolygons: D0 abnormally dry through D4 exceptional. That is
+     * the authoritative geometry and EcoLens draws it and nothing else.
+     *
+     * Until 2026-09-24 this drew a 22 km circle around a *hash* of each county
+     * FIPS code. The USDM percentages were real; the locations were arithmetic.
+     * King County, Washington was rendered 4,176 km from King County,
+     * Washington; Maricopa County, Arizona landed in Florida. If this fetch
+     * fails the layer stays empty — an empty map is a true one.
+     *
+     * Served through FEMA Region 9's live mirror of the same USDM shapefile,
+     * simplified server-side so the whole country is roughly half a megabyte.
+     * `source` on every feature is the USDM shapefile the polygons came from.
+     */
+    const USDM_CURRENT = 'https://services9.arcgis.com/RHVPKKiFTONKtxq3/arcgis/rest/' +
+        'services/US_Drought_Intensity_v1/FeatureServer/3';
+    const DM_CLASS = ['D0', 'D1', 'D2', 'D3', 'D4'];
+    const DM_LABEL = ['Abnormally dry', 'Moderate drought', 'Severe drought',
+        'Extreme drought', 'Exceptional drought'];
+
     const fetchDroughtData = async () => {
-        const cacheKey = 'drought_us';
+        const cacheKey = 'drought_usdm_current';
         const cached = getCached(cacheKey, DROUGHT_CACHE_TTL);
         if (cached) return cached;
 
-        const now = new Date();
-        const endDate = now.toISOString().split('T')[0].replace(/-/g, '');
-        const startDate = new Date(now - 7 * 86400000).toISOString().split('T')[0].replace(/-/g, '');
-
-        // --- Try USDM County Statistics ---
+        const url = USDM_CURRENT + '/query?where=1%3D1' +
+            '&outFields=dm,ddate,period,source' +
+            '&outSR=4326&maxAllowableOffset=0.02&geometryPrecision=4&f=geojson';
         try {
-            const usdmUrl = `https://usdmdataservices.unl.edu/api/CountyStatistics/GetDroughtSeverityStatisticsByAreaPercent?aoi=us&startdate=${startDate}&enddate=${endDate}&statisticsType=1`;
-            const response = await safeFetch(usdmUrl, {
-                headers: { 'Accept': 'application/json' }
-            }, 25000);
-            const data = await response.json();
+            const response = await safeFetch(url, {
+                headers: { 'Accept': 'application/geo+json' },
+            }, 30000);
+            const geojson = await response.json();
+            const features = (geojson.features || []).filter(f => f && f.geometry);
+            if (!features.length) throw new Error('USDM returned no polygons');
 
-            if (data && data.length > 0) {
-                // Group by FIPS and create point-based features (county centroids)
-                const features = data
-                    .filter(d => d.FIPS && (d.D0 > 0 || d.D1 > 0 || d.D2 > 0 || d.D3 > 0 || d.D4 > 0))
-                    .slice(0, 1000)
-                    .map(d => {
-                        // Approximate centroid from FIPS (real app would use a FIPS->centroid lookup)
-                        const coords = fipsToCentroid(d.FIPS);
-                        const maxSeverity = d.D4 > 0 ? 'D4' : d.D3 > 0 ? 'D3' : d.D2 > 0 ? 'D2' : d.D1 > 0 ? 'D1' : 'D0';
-                        return {
-                            type: 'Feature',
-                            geometry: createBufferPolygon(coords[0], coords[1], 0.2),
-                            properties: {
-                                fips: d.FIPS,
-                                county: d.County || '',
-                                state: d.State || '',
-                                d0: parseFloat(d.D0) || 0,
-                                d1: parseFloat(d.D1) || 0,
-                                d2: parseFloat(d.D2) || 0,
-                                d3: parseFloat(d.D3) || 0,
-                                d4: parseFloat(d.D4) || 0,
-                                none: parseFloat(d.None) || 0,
-                                max_severity: maxSeverity,
-                                severity_index: { D0: 1, D1: 2, D2: 3, D3: 4, D4: 5 }[maxSeverity] || 0,
-                                valid_date: d.MapDate || d.ValidStart || '',
-                                hazard_type: 'drought'
-                            }
-                        };
-                    });
+            features.forEach(f => {
+                const p = f.properties || {};
+                const dm = Number(p.dm);
+                const valid = p.ddate
+                    ? new Date(p.ddate).toISOString().slice(0, 10)
+                    : '';
+                f.properties = {
+                    dm,
+                    max_severity: DM_CLASS[dm] || '',
+                    // 1..5 == D0..D4, the scale bivariate.js and
+                    // event-intelligence.js have always read.
+                    severity_index: dm + 1,
+                    severity_label: DM_LABEL[dm] || '',
+                    valid_date: valid,
+                    source_url: p.source || 'https://droughtmonitor.unl.edu/',
+                    data_source: 'U.S. Drought Monitor (NDMC, USDA, NOAA)',
+                    area_basis: 'Published USDM polygon for this class, as released. ' +
+                        'Classes are nested: D4 lies inside D3, inside D2, and so on.',
+                    hazard_type: 'drought',
+                };
+            });
+            // D0 is the widest class and contains the rest, so draw it first
+            // and let D4 stay readable on top.
+            features.sort((a, b) => a.properties.dm - b.properties.dm);
 
-                const fc = { type: 'FeatureCollection', features };
-                setCache(cacheKey, fc);
-                console.log(`[DataFetchers] USDM: ${features.length} drought areas loaded`);
-                return fc;
-            }
+            const fc = { type: 'FeatureCollection', features };
+            setCache(cacheKey, fc);
+            console.log('[DataFetchers] USDM: ' + features.length +
+                ' drought classes, valid ' + (features[0].properties.valid_date || 'unknown'));
+            return fc;
         } catch (err) {
             console.warn('[DataFetchers] USDM drought fetch failed:', err.message);
+            // Deliberately not cached: a transient failure must not blank the
+            // layer for the whole cache window.
+            return emptyFC();
         }
-
-        // --- Sample drought data ---
-        const sampleDrought = generateSampleDrought();
-        setCache(cacheKey, sampleDrought);
-        return sampleDrought;
-    };
-
-    /**
-     * Approximate county centroid from FIPS code.
-     * Uses a simple hash-based approximation for the continental US.
-     */
-    const fipsToCentroid = (fips) => {
-        const code = parseInt(fips) || 0;
-        const stateFips = Math.floor(code / 1000);
-        // Simple approximation: spread across CONUS bounds
-        const lng = -125 + ((code * 7) % 5900) / 100;
-        const lat = 25 + ((stateFips * 13 + code * 3) % 2400) / 100;
-        return [Math.max(-125, Math.min(-66, lng)), Math.max(25, Math.min(49, lat))];
-    };
-
-    /** Generate sample drought data for demo */
-    const generateSampleDrought = () => {
-        // Global drought regions — real drought-affected areas worldwide
-        const droughtRegions = [
-            // North America
-            { lng: -119.5, lat: 36.5, severity: 'D4', name: 'Central California, USA' },
-            { lng: -111.5, lat: 33.5, severity: 'D3', name: 'Central Arizona, USA' },
-            { lng: -100.0, lat: 31.5, severity: 'D2', name: 'West Texas, USA' },
-            // Africa — Sahel & Horn
-            { lng: 2.0, lat: 14.0, severity: 'D4', name: 'Sahel Region, Niger' },
-            { lng: 38.75, lat: 9.0, severity: 'D4', name: 'Ethiopian Highlands' },
-            { lng: 45.0, lat: 2.0, severity: 'D3', name: 'Horn of Africa, Somalia' },
-            { lng: 36.0, lat: -1.0, severity: 'D2', name: 'East Africa, Kenya' },
-            // Asia
-            { lng: 78.0, lat: 26.0, severity: 'D3', name: 'Rajasthan, India' },
-            { lng: 68.0, lat: 25.0, severity: 'D3', name: 'Sindh, Pakistan' },
-            { lng: 110.0, lat: 35.0, severity: 'D2', name: 'North China Plain' },
-            // South America
-            { lng: -64.0, lat: -31.5, severity: 'D3', name: 'Córdoba, Argentina' },
-            { lng: -49.0, lat: -23.5, severity: 'D2', name: 'São Paulo State, Brazil' },
-            // Europe / Mediterranean
-            { lng: -3.7, lat: 37.0, severity: 'D2', name: 'Andalusia, Spain' },
-            { lng: 12.5, lat: 42.0, severity: 'D1', name: 'Central Italy' },
-            // Oceania
-            { lng: 145.0, lat: -33.0, severity: 'D2', name: 'New South Wales, Australia' },
-        ];
-
-        const severityMap = { D0: 1, D1: 2, D2: 3, D3: 4, D4: 5 };
-
-        const features = droughtRegions.map(r => ({
-            type: 'Feature',
-            geometry: createBufferPolygon(r.lng, r.lat, 1.5 + Math.random() * 0.5),
-            properties: {
-                county: r.name,
-                state: '',
-                d0: r.severity === 'D0' ? 80 : 100,
-                d1: severityMap[r.severity] >= 2 ? 70 + Math.random() * 20 : 0,
-                d2: severityMap[r.severity] >= 3 ? 50 + Math.random() * 20 : 0,
-                d3: severityMap[r.severity] >= 4 ? 30 + Math.random() * 20 : 0,
-                d4: severityMap[r.severity] >= 5 ? 10 + Math.random() * 15 : 0,
-                max_severity: r.severity,
-                severity_index: severityMap[r.severity],
-                hazard_type: 'drought'
-            }
-        }));
-
-        return { type: 'FeatureCollection', features };
     };
 
     // ==========================================================
@@ -604,45 +455,9 @@ const DataFetchers = (() => {
             console.warn('[DataFetchers] Natural Earth glacier fetch failed:', err.message);
         }
 
-        // Fallback to small curated named-glacier sample only if CDN is unreachable
-        const sampleGlaciers = generateSampleGlaciers();
-        setCache(cacheKey, sampleGlaciers);
-        return sampleGlaciers;
-    };
-
-    /** Generate sample glacier data for demo */
-    const generateSampleGlaciers = () => {
-        const glaciers = [
-            { lng: 86.925, lat: 27.988, name: 'Khumbu Glacier', area: 12.5 },
-            { lng: 79.089, lat: 30.727, name: 'Gangotri Glacier', area: 27.8 },
-            { lng: 76.532, lat: 32.372, name: 'Bara Shigri Glacier', area: 15.2 },
-            { lng: 6.862, lat: 45.832, name: 'Mer de Glace', area: 30.4 },
-            { lng: 10.983, lat: 46.828, name: 'Gepatschferner', area: 16.7 },
-            { lng: -148.893, lat: 61.058, name: 'Columbia Glacier', area: 405.0 },
-            { lng: -121.757, lat: 46.852, name: 'Emmons Glacier', area: 11.2 },
-            { lng: -73.0, lat: -49.0, name: 'Perito Moreno', area: 250.0 },
-            { lng: 77.6, lat: 35.4, name: 'Siachen Glacier', area: 700.0 },
-            { lng: -19.0, lat: 64.1, name: 'Vatnajokull', area: 7900.0 },
-        ];
-
-        const features = glaciers.map(g => {
-            const sizeFactor = Math.sqrt(g.area) * 0.005;
-            return {
-                type: 'Feature',
-                geometry: createBufferPolygon(g.lng, g.lat, Math.max(0.02, sizeFactor)),
-                properties: {
-                    glacier_name: g.name,
-                    area_km2: g.area,
-                    source_date: '2023-01-01',
-                    retreat_rate: Math.round(Math.random() * 40 + 5),
-                    elevation_max: Math.round(3000 + Math.random() * 5000),
-                    elevation_min: Math.round(1000 + Math.random() * 3000),
-                    hazard_type: 'glacier'
-                }
-            };
-        });
-
-        return { type: 'FeatureCollection', features };
+        // The old fallback invented retreat rates and elevations with
+        // Math.random() under real glacier names. Empty instead.
+        return emptyFC();
     };
 
     // ==========================================================
@@ -749,44 +564,80 @@ const DataFetchers = (() => {
         return empty;
     };
 
-    /** Unused — kept only to not break any ArcGIS-buffer helper callers. */
-    const generateSampleWatersheds = () => {
-        const watersheds = [];
+    // ==========================================================
+    //  WILDFIRE PERIMETERS (NIFC / WFIGS)
+    // ==========================================================
 
-        // Boundaries (polygons)
-        const boundaryFeatures = watersheds.map(w => ({
-            type: 'Feature',
-            geometry: createBufferPolygon(w.lng, w.lat, w.size),
-            properties: {
-                name: w.name,
-                feature_type: 'watershed_boundary',
-                area_acres: Math.round(w.size * w.size * 50000),
-                hazard_type: 'watershed'
-            }
-        }));
+    /** TTL for fire perimeters: 30 minutes */
+    const PERIMETER_CACHE_TTL = 30 * 60 * 1000;
 
-        // Stream network lines (simplified)
-        const streamFeatures = watersheds.map(w => {
-            const points = [];
-            let x = w.lng - w.size * 0.8;
-            let y = w.lat + w.size * 0.5;
-            for (let i = 0; i < 8; i++) {
-                points.push([x, y]);
-                x += w.size * 0.2 + (Math.random() - 0.5) * 0.3;
-                y -= w.size * 0.12 + (Math.random() - 0.5) * 0.1;
-            }
-            return {
-                type: 'Feature',
-                geometry: { type: 'LineString', coordinates: points },
-                properties: {
-                    name: w.name + ' Main Stem',
-                    feature_type: 'stream',
-                    hazard_type: 'watershed'
-                }
-            };
-        });
+    /**
+     * Currently mapped wildfire perimeters from the interagency WFIGS feed.
+     *
+     * A FIRMS detection says one satellite pixel was hot. A perimeter is the
+     * fire's mapped edge, walked or flown by incident GIS staff. Where both
+     * exist the perimeter is the honest footprint, and it is usually far
+     * smaller than any circle drawn around the detections.
+     *
+     * United States and territories only. There is no global equivalent, and
+     * GDACS's wildfire outlines are not one: over 75 days it published 25
+     * wildfire events, all Green, essentially all in Mozambique.
+     *
+     * Prescribed burns (RX) are excluded — a planned burn is not a wildfire.
+     * Complexes (CX) are kept, being groups of wildfires managed together.
+     */
+    const fetchFirePerimeters = async () => {
+        const cacheKey = 'fire_perimeters_wfigs';
+        const cached = getCached(cacheKey, PERIMETER_CACHE_TTL);
+        if (cached) return cached;
 
-        return { type: 'FeatureCollection', features: [...boundaryFeatures, ...streamFeatures] };
+        const base = 'https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/' +
+            'WFIGS_Interagency_Perimeters_Current/FeatureServer/0';
+        const url = base + '/query?where=' +
+            encodeURIComponent("attr_IncidentTypeCategory IN ('WF','CX')") +
+            '&outFields=poly_IncidentName,poly_GISAcres,attr_FireDiscoveryDateTime,' +
+            'poly_DateCurrent,attr_IncidentTypeCategory' +
+            '&outSR=4326&maxAllowableOffset=0.001&geometryPrecision=5&f=geojson';
+        try {
+            const response = await safeFetch(url, {
+                headers: { 'Accept': 'application/geo+json' },
+            }, 30000);
+            const geojson = await response.json();
+            const features = (geojson.features || []).filter(f => f && f.geometry);
+            if (!features.length) throw new Error('WFIGS returned no perimeters');
+
+            const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+            features.forEach(f => {
+                const p = f.properties || {};
+                const acres = Number(p.poly_GISAcres) || 0;
+                f.properties = {
+                    incident_name: (p.poly_IncidentName || 'Unnamed incident').trim(),
+                    acres: Math.round(acres),
+                    area_km2: Math.round(acres * 0.00404686 * 10) / 10,
+                    discovered: day(p.attr_FireDiscoveryDateTime),
+                    perimeter_date: day(p.poly_DateCurrent),
+                    incident_type: p.attr_IncidentTypeCategory === 'CX'
+                        ? 'Complex' : 'Wildfire',
+                    data_source: 'NIFC / WFIGS Interagency Perimeters (current)',
+                    source_url: 'https://data-nifc.opendata.arcgis.com/',
+                    area_basis: 'Mapped fire perimeter as last surveyed. Not a ' +
+                        'buffer, not a detection cluster — the fire edge on the ' +
+                        'date shown.',
+                    hazard_type: 'fire_perimeter',
+                };
+            });
+            // Largest first so a small fire inside a complex stays clickable.
+            features.sort((a, b) => b.properties.acres - a.properties.acres);
+
+            const fc = { type: 'FeatureCollection', features };
+            setCache(cacheKey, fc);
+            console.log('[DataFetchers] WFIGS: ' + features.length +
+                ' mapped wildfire perimeters (US)');
+            return fc;
+        } catch (err) {
+            console.warn('[DataFetchers] WFIGS perimeter fetch failed:', err.message);
+            return emptyFC();
+        }
     };
 
     // ==========================================================
@@ -840,11 +691,18 @@ const DataFetchers = (() => {
             });
         }
 
-        // Add risk from drought
-        if (allData.drought && allData.drought.features) {
+        // Drought contributes no risk point.
+        //
+        // It used to: one point per county "centroid", when those centroids
+        // were a hash of the FIPS code. The layer now holds five nested
+        // national class polygons, and the centroid of every D2 area in the
+        // United States is a spot in Kansas that is not in drought. There is
+        // no honest way to reduce that to a point, so drought is absent from
+        // the composite until a per-unit drought measure exists. The map's
+        // own drought layer still shows the real extent.
+        if (false && allData.drought && allData.drought.features) {
             allData.drought.features.forEach(f => {
                 const geom = f.geometry;
-                // Use centroid of polygon
                 let lng = 0, lat = 0;
                 if (geom.type === 'Polygon' && geom.coordinates[0]) {
                     const ring = geom.coordinates[0];
@@ -977,6 +835,8 @@ const DataFetchers = (() => {
                 f.properties.depth_km = f.geometry.coordinates[2];
                 f.properties.place = f.properties.place || 'Unknown';
                 f.properties.time_str = new Date(f.properties.time).toISOString();
+                f.properties.age_h = Math.max(0, (Date.now() - Number(f.properties.time)) / 3600000);
+                f.properties.has_shakemap = /,shakemap,/.test(f.properties.types || '') ? 1 : 0;
             });
             geojson.metadata = { ...(geojson.metadata || {}), coverage_days: days };
 
@@ -985,7 +845,7 @@ const DataFetchers = (() => {
             return geojson;
         } catch (err) {
             console.warn('[DataFetchers] USGS earthquake fetch failed:', err.message);
-            return emptyFC();
+            return failedFC();
         }
     };
 
@@ -1099,12 +959,8 @@ const DataFetchers = (() => {
                 .map(f => {
                     const p = f.properties || {};
                     const lastYear = parseInt(p.Last_Eruption_Year, 10);
-                    // Derive an alert level from recency of last eruption
-                    const yearsAgo = isNaN(lastYear) ? 9999 : (new Date().getFullYear() - lastYear);
-                    const alertLevel = yearsAgo <= 1 ? 'Warning'
-                                     : yearsAgo <= 5 ? 'Watch'
-                                     : yearsAgo <= 20 ? 'Advisory'
-                                     : 'Normal';
+                    // No alert level is derived from the last eruption year: a level is
+                    // only shown when an observatory publishes one (see below).
                     return {
                         type: 'Feature',
                         geometry: f.geometry,
@@ -1115,16 +971,45 @@ const DataFetchers = (() => {
                             region: p.Region || '',
                             volcano_type: p.Primary_Volcano_Type || '',
                             last_eruption: lastYear || null,
-                            alert_level: alertLevel,
+                            alert_level: 'No official level published',
+                            erupting: 0,
+                            official: '',
                             elevation_m: p.Elevation || 0,
                             data_source: 'Smithsonian GVP',
                         },
                     };
                 });
 
+            // What is real today: eruptions in the Smithsonian/USGS weekly report (NASA
+            // EONET, open events) and official US observatory levels (USGS HANS, elevated).
+            const [eon, hans] = await Promise.all([
+                safeFetch('https://eonet.gsfc.nasa.gov/api/v3/events?category=volcanoes&status=open&limit=200', {}, 12000).then(r => r.json()).catch(() => null),
+                safeFetch('https://volcanoes.usgs.gov/hans-public/api/volcano/getElevatedVolcanoes', {}, 12000).then(r => r.json()).catch(() => null),
+            ]);
+            const kmTo = (a, b) => { const R = 6371, t = Math.PI / 180, dLa = (b[1] - a[1]) * t, dLo = (b[0] - a[0]) * t; const h = Math.sin(dLa / 2) ** 2 + Math.cos(a[1] * t) * Math.cos(b[1] * t) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+            ((eon && eon.events) || []).forEach(ev => {
+                const g = (ev.geometry || []).slice(-1)[0];
+                if (!g || g.type !== 'Point') return;
+                let best = null, bd = 25;
+                features.forEach(f => { const d = kmTo(f.geometry.coordinates, g.coordinates); if (d < bd) { bd = d; best = f; } });
+                const first = (ev.geometry || [])[0];
+                const props = { erupting: 1, eruption_since: first && first.date ? first.date.slice(0, 10) : null, eruption_source: 'Smithsonian/USGS weekly volcanic activity report (NASA EONET)', alert_level: 'Erupting: in this week\'s volcanic activity report' };
+                if (best) Object.assign(best.properties, props);
+                else features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: g.coordinates }, properties: Object.assign({ hazard_type: 'volcano', name: String(ev.title || 'Volcano').replace(/ Volcano.*$/, ''), data_source: 'NASA EONET' }, props) });
+            });
+            const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+            (Array.isArray(hans) ? hans : []).forEach(v => {
+                const f = features.find(x => norm(x.properties.name) === norm(v.volcano_name));
+                if (!f) return;
+                f.properties.official = String(v.alert_level || '').toUpperCase();
+                f.properties.aviation_color = v.color_code || '';
+                f.properties.alert_level = 'Official: ' + (v.alert_level || '') + ' / aviation ' + (v.color_code || '') + ' (' + (v.obs_fullname || 'USGS') + ')';
+                f.properties.notice_url = v.notice_url || '';
+            });
+
             const geojson = { type: 'FeatureCollection', features };
             setCache(cacheKey, geojson);
-            console.log(`[DataFetchers] Smithsonian GVP: ${features.length} volcanoes loaded (global)`);
+            console.log(`[DataFetchers] Smithsonian GVP: ${features.length} volcanoes loaded (global), ${features.filter(f => f.properties.erupting).length} erupting, ${features.filter(f => f.properties.official).length} with an official level`);
             return geojson;
         } catch (err) {
             console.warn('[DataFetchers] GVP volcano fetch failed:', err.message);
@@ -1163,6 +1048,7 @@ const DataFetchers = (() => {
 
     return {
         fetchActiveFires,
+        fetchFirePerimeters,
         fetchFloodAlerts,
         fetchDroughtData,
         fetchGlacierData,

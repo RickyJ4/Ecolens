@@ -10,9 +10,9 @@ import 'package:share_plus/share_plus.dart';
 
 import 'package:ecolens/core/gis_theme.dart';
 import 'package:ecolens/core/responsive_layout.dart';
+import 'package:ecolens/core/theme.dart';
 import 'package:ecolens/model/hazard_models.dart';
 import 'package:ecolens/viewmodels/hazard_viewmodel.dart';
-import 'package:ecolens/viewmodels/InsightsViewModel.dart';
 import 'package:ecolens/viewmodels/navigation_viewmodel.dart';
 import 'package:ecolens/widgets/hazard_chip_bar.dart';
 import 'package:ecolens/widgets/hazard_detail_card.dart';
@@ -131,6 +131,7 @@ class _MapLibreMapScreenState extends State<MapLibreMapScreen>
         // Pill keys only: letters, digits, dash. Anything else is dropped
         // rather than interpolated into script.
         final layersJs = '[${target.layers.where((l) => RegExp(r'^[a-z0-9-]+$').hasMatch(l)).map((l) => "'$l'").join(',')}]';
+        final extraJs = jsonEncode(target.extra);
         // The JS side polls for the map to be ready and will retry internally,
         // so we can fire as soon as the controller exists — no need to wait for _mapReady.
         try {
@@ -139,8 +140,9 @@ class _MapLibreMapScreenState extends State<MapLibreMapScreen>
                 "console.log('[bridge] ecolensFlyTo called'); "
                 "if (window.ecolensFlyTo) { "
                 "  window.ecolensFlyTo(${target.lat}, ${target.lng}, ${target.zoom}, '$safeLabel', { layers: $layersJs }); "
+                "  if (window.__ecolensHandleFly) window.__ecolensHandleFly(Object.assign({ lat: ${target.lat}, lng: ${target.lng}, zoom: ${target.zoom}, label: '$safeLabel', layers: $layersJs, flown: true }, $extraJs)); "
                 "} else { "
-                "  window.__pendingFly = { lat: ${target.lat}, lng: ${target.lng}, zoom: ${target.zoom}, label: '$safeLabel', layers: $layersJs }; "
+                "  window.__pendingFly = Object.assign({ lat: ${target.lat}, lng: ${target.lng}, zoom: ${target.zoom}, label: '$safeLabel', layers: $layersJs }, $extraJs); "
                 "}",
           );
         } catch (e) {
@@ -323,6 +325,8 @@ class _MapLibreMapScreenState extends State<MapLibreMapScreen>
         transparentBackground: false,
         useWideViewPort: true,
         supportZoom: false,
+        iframeAllow: 'geolocation; fullscreen; clipboard-write',
+        geolocationEnabled: true,
       ),
       onWebViewCreated: (controller) {
         _webController = controller;
@@ -372,6 +376,7 @@ class _MapLibreMapScreenState extends State<MapLibreMapScreen>
       'label': target.label,
       'layers': List<String>.from(target.layers),
       'nonce': nonce,
+      ...target.extra,
     };
     _flyPendingNonce = nonce;
 
@@ -472,25 +477,14 @@ class _MapLibreMapScreenState extends State<MapLibreMapScreen>
       case 'eventSelected':
         if (data is Map) {
           final selected = Map<String, dynamic>.from(data);
-          context.read<InsightsViewModel>().selectMapEvent(selected);
           debugPrint(
             '[MapLibreMapScreen] Event selected: '
             '${selected['id'] ?? selected['title'] ?? 'unknown'}',
           );
         }
         break;
-      case 'openEventInsights':
-      case 'openHistoricalEventInsights':
-        if (data is Map) {
-          final selected = Map<String, dynamic>.from(data);
-          context.read<InsightsViewModel>().selectMapEvent(selected);
-          context.read<NavigationViewModel>().setIndex(2);
-        }
-        break;
       // Ask-the-Map escalation: the map answered what it can show, and Atlas
-      // produced the full comparison. Store it either way; only jump to
-      // Insights when the reader asked for it, so a background run never
-      // yanks the screen out from under them.
+      // produced the full comparison. Sent only when the reader asks for it.
       case 'atlasFinding':
         if (data is Map) {
           final payload = Map<String, dynamic>.from(data);
@@ -500,10 +494,7 @@ class _MapLibreMapScreenState extends State<MapLibreMapScreen>
               final finding = AtlasFinding.fromJson(
                 Map<String, dynamic>.from(raw),
               );
-              context.read<InsightsViewModel>().addAtlasFinding(finding);
-              if (payload['navigate'] == true) {
-                context.read<NavigationViewModel>().setIndex(2);
-              }
+              if (payload['navigate'] == true) _openAtlasFinding(finding);
             } catch (e) {
               debugPrint('[MapLibreMapScreen] atlasFinding parse error: $e');
             }
@@ -515,25 +506,6 @@ class _MapLibreMapScreenState extends State<MapLibreMapScreen>
       case 'flyAck':
         if (data is Map && '${data['nonce']}' == _flyPendingNonce) {
           _stopWebFlyDelivery();
-        }
-        break;
-      // A story link on the map (event brief, pin) carries the GDACS guid of
-      // the news item; Insights resolves and opens it.
-      case 'openNewsStory':
-        if (data is Map) {
-          var id = (data['id'] ?? '').toString().trim();
-          // The wire mirror may predate the id property: derive the GDACS guid
-          // (eventtype + eventid) from the report URL instead of doing nothing.
-          if (id.isEmpty) {
-            final uri = Uri.tryParse((data['url'] ?? '').toString());
-            final type = (uri?.queryParameters['eventtype'] ?? '').trim();
-            final eventId = (uri?.queryParameters['eventid'] ?? '').trim();
-            if (type.isNotEmpty && eventId.isNotEmpty) id = '$type$eventId';
-          }
-          if (id.isNotEmpty) {
-            context.read<InsightsViewModel>().openNewsById(id);
-            context.read<NavigationViewModel>().setIndex(2);
-          }
         }
         break;
       case 'navigateCountryIntelligence':
@@ -562,6 +534,31 @@ class _MapLibreMapScreenState extends State<MapLibreMapScreen>
         debugPrint('[MapLibreMapScreen] map error: $data');
         break;
     }
+  }
+
+  /// The full Atlas finding, on a page of its own above the map.
+  void _openAtlasFinding(AtlasFinding finding) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: EcoPaper.paper,
+          appBar: AppBar(
+            backgroundColor: EcoPaper.paperRaised,
+            foregroundColor: EcoPaper.ink,
+            title: Text('Full finding', style: EcoPaper.body(size: 16)),
+          ),
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 820),
+                child: AtlasFindingCard(finding: finding),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// Decode the PNG data URL from map-card.js and open the share sheet.

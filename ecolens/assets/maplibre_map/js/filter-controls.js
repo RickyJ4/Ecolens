@@ -65,7 +65,7 @@ const FilterControls = (() => {
     // ==========================================================
 
     const setupLayerToggles = () => {
-        const layerTypes = ['fires', 'hotspots', 'bivariate', 'floods', 'drought', 'glaciers', 'ndvi', 'earthquakes', 'airquality', 'volcanoes', 'watershed', 'risk'];
+        const layerTypes = ['fires', 'fireperimeters', 'hotspots', 'bivariate', 'floods', 'drought', 'glaciers', 'ndvi', 'earthquakes', 'airquality', 'volcanoes', 'watershed', 'risk'];
 
         layerTypes.forEach(type => {
             const checkbox = document.getElementById(`toggle-${type}`);

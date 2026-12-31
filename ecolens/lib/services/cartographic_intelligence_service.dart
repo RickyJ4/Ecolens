@@ -13,7 +13,7 @@ import 'package:ecolens/model/cartographic_intelligence_models.dart';
 ///
 /// Set [useDirectHttp] to true for local demo with Docker server.
 class CartographicIntelligenceService {
-  final FirebaseFunctions _functions = FirebaseFunctions.instance;
+  late final FirebaseFunctions _functions = FirebaseFunctions.instance;
 
   /// Set to true to call the local Docker server directly
   /// instead of going through Firebase Cloud Functions.

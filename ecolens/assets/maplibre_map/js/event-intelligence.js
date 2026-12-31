@@ -64,32 +64,41 @@ const EventIntelligence = (() => {
         };
     };
 
-    /** Is this point inside a drought polygon currently rendered? */
+    /**
+     * Which US Drought Monitor class actually contains this point.
+     *
+     * This used to take the bounding box of a feature and call a hit anything
+     * inside it. That was survivable while the layer held small circles; it is
+     * not now the layer holds five nested national polygons, whose bounding
+     * boxes each span the continent — every point in America would have read
+     * as being in exceptional drought.
+     *
+     * Real point-in-polygon, severest class first, since the classes nest.
+     */
+    let droughtIndex = null;
+    let droughtIndexData = null;
+
     const droughtAt = (lat, lon) => {
-        const map = window.ecoMap;
-        const src = map?.getSource('drought-source');
-        const features = src?._data?.features || [];
-        for (const f of features) {
-            const p = f.properties;
-            const c = f.geometry?.coordinates?.[0];
-            if (!c || !Array.isArray(c)) continue;
-            // Quick bbox check (drought polygons are buffer circles)
-            let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
-            c.forEach(([x, y]) => {
-                if (y < minLat) minLat = y;
-                if (y > maxLat) maxLat = y;
-                if (x < minLon) minLon = x;
-                if (x > maxLon) maxLon = x;
+        const src = window.ecoMap?.getSource('drought-source');
+        const data = src?._data;
+        const features = data?.features || [];
+        if (!features.length || !window.SpatialStats) return null;
+        // Rebuild only when the layer's data object actually changes.
+        if (data !== droughtIndexData) {
+            droughtIndexData = data;
+            droughtIndex = window.SpatialStats.pointInPolygonIndex({
+                type: 'FeatureCollection',
+                features: [...features].reverse(),
             });
-            if (lat >= minLat && lat <= maxLat && lon >= minLon && lon <= maxLon) {
-                return {
-                    severity: p.max_severity || `D${p.severity_index || 0}`,
-                    index: p.severity_index || 0,
-                    county: p.county || '',
-                };
-            }
         }
-        return null;
+        const p = droughtIndex && droughtIndex.query(lon, lat);
+        if (!p) return null;
+        return {
+            severity: p.max_severity || `D${Math.max(0, (p.severity_index || 1) - 1)}`,
+            index: p.severity_index || 0,
+            label: p.severity_label || '',
+            valid: p.valid_date || '',
+        };
     };
 
     /** Rank a numeric property across all features in a source.
@@ -380,6 +389,21 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
         return 25;
     };
 
+    /** Weather readings at the point, each naming its source. */
+    const weatherLines = (wind, precip) => {
+        const out = [];
+        if (wind && isFinite(wind.wind_speed)) {
+            out.push(`Wind now ${wind.wind_speed.toFixed(0)} km/h from the ${compass(wind.wind_direction)} (Open-Meteo)`);
+        }
+        if (precip != null && isFinite(precip)) {
+            out.push(precip < 0.5
+                ? 'No rain in the 48-hour forecast (Open-Meteo)'
+                : `${precip.toFixed(0)} mm of rain in the 48-hour forecast (Open-Meteo)`);
+        }
+        if (!out.length) out.push('Weather readings for this spot have not loaded yet.');
+        return out;
+    };
+
     const fireBrief = (props, lat, lon) => {
         const frp = Number(props.frp) || 0;
         const brightness = Number(props.brightness_temp || props.brightness) || 0;
@@ -389,8 +413,8 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
         const radiusKm = impactRadiusKm('fires', props);
 
         // Headline
-        const intensity = frp >= 300 ? 'Extreme' : frp >= 120 ? 'High-intensity' : frp >= 40 ? 'Active' : 'Low-intensity';
-        const title = `${intensity} wildfire detection`;
+        const intensity = frp >= 300 ? 'Very strong heat' : frp >= 120 ? 'Strong heat' : frp >= 40 ? 'Clear heat signal' : 'Weak heat signal';
+        const title = `Fire seen from space · ${frp.toFixed(0)} MW`;
         const rankChip = formatRankChip(rank, 'hotspots');
 
         // Drivers — only include factors actually amplifying the fire.
@@ -403,21 +427,10 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
         if (precip < 0.5) drivers.push('no measurable rainfall in 48 h forecast');
         if (!drivers.length) drivers.push('Localised thermal anomaly; no dominant driver from available correlations');
 
-        // Forecast
-        const forecast = [];
-        if (wind && wind.wind_speed >= 5) {
-            const dir = compass(wind.wind_direction);
-            const advanceKm = Math.max(1, Math.round(wind.wind_speed * 0.4)); // 24 h rule of thumb
-            const intensifier = wind.wind_speed >= 25 ? 'Strong' : wind.wind_speed >= 15 ? 'Moderate' : 'Light';
-            forecast.push(`${intensifier} ${dir} wind — smoke + spread risk ~${advanceKm} km in 24 h`);
-        } else if (wind) {
-            forecast.push('Wind near-calm — limited spread, smoke pools locally');
-        }
-        if (precip > 10) {
-            forecast.push(`${precip.toFixed(0)} mm rain forecast 48 h — could moderate this fire`);
-        } else {
-            forecast.push('No rainfall relief in 48 h forecast');
-        }
+        // Weather here — the model readings themselves, no spread
+        // distance: the old "~N km in 24 h" was a rule of thumb
+        // (wind × 0.4), not a forecast anyone published.
+        const forecast = weatherLines(wind, precip);
 
         // Confidence
         const conf = props.confidence || 'n';
@@ -472,15 +485,11 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
             : severity === 'severe' ? 'Moderate' : 'Active';
 
         const drivers = [];
-        if (precip > 30) drivers.push(`${precip.toFixed(0)} mm rain forecast 48 h sustaining flooding`);
-        else if (precip > 5) drivers.push(`${precip.toFixed(0)} mm forecast — water levels likely steady`);
-        else drivers.push('Forecast is dry — peak may already be passing');
-        if (props.urgency) drivers.push(`urgency rated ${props.urgency.toLowerCase()}`);
+        if (props.event) drivers.push(`${props.event} issued by ${props.sender || 'the National Weather Service'}`);
+        if (props.urgency) drivers.push(`Urgency: ${props.urgency.toLowerCase()} (NWS)`);
+        if (!drivers.length) drivers.push('Alert issued by the National Weather Service');
 
-        const forecast = [];
-        if (precip > 30) forecast.push('Rising — additional flooding expected within 48 h');
-        else if (precip > 5) forecast.push('Steady — current footprint likely persists');
-        else forecast.push('Easing — without new rainfall, levels should fall');
+        const forecast = weatherLines(wind, precip);
 
         return {
             title: `${intensity} flood ${props.event || 'alert'}`.trim(),
@@ -488,7 +497,7 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
                 { label: intensity, color: intensity === 'Major' ? '#1d4ed8' : '#3b82f6' },
                 { label: severity || 'active', color: '#0c4a6e' },
             ],
-            soWhat: `${props.headline || props.area || 'Flood zone activated.'} ${forecast[0]}.`,
+            soWhat: `${props.headline || props.area || 'A flood alert is in force here.'}`,
             why: drivers,
             forecast,
             confidence: {
@@ -510,15 +519,15 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
         const rankChip = mag >= 4 ? formatRankChip(rank, 'quakes this week') : '';
 
         const drivers = [
-            `Focal depth ${depth.toFixed(0)} km (${depth < 70 ? 'shallow — strong surface shaking' : depth < 300 ? 'intermediate' : 'deep — less surface impact'})`,
-            'Tectonic-driven; not weather-correlated',
+            `Started ${depth.toFixed(0)} km underground (${depth < 70 ? 'shallow: shallow quakes shake the surface harder' : depth < 300 ? 'intermediate depth' : 'deep: less shaking at the surface'})`,
+            'Caused by movement on a fault, not by weather',
         ];
 
+        // General guidance, labelled as such — not an EcoLens forecast.
         const forecast = [];
-        if (mag >= 6) forecast.push('Aftershocks likely within 24–72 h — expect M ≥ 5');
-        if (mag >= 7) forecast.push('Tsunami risk if epicentre offshore — check coastal alerts');
-        if (depth < 70 && mag >= 5) forecast.push('Landslide risk on steep slopes within ~50 km');
-        if (!forecast.length) forecast.push('Aftershock probability low');
+        if (mag >= 6) forecast.push('Large quakes are usually followed by aftershocks. For some events USGS publishes an aftershock forecast on its event page.');
+        if (props.tsunami || mag >= 7) forecast.push('For any coastal quake, follow your national tsunami warning centre, not this map.');
+        if (!forecast.length) forecast.push('No forecast is published for quakes of this size.');
 
         return {
             title: `M${mag.toFixed(1)} earthquake`,
@@ -526,7 +535,14 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
                 { label: intensity, color: mag >= 6 ? '#7f1d1d' : mag >= 5 ? '#dc2626' : '#a855f7' },
                 rankChip ? { label: rankChip, color: '#0c4a6e' } : null,
             ].filter(Boolean),
-            soWhat: `${props.place || `Lat ${lat.toFixed(2)}, Lon ${lon.toFixed(2)}`}. ${mag >= 5 ? 'Felt strongly across the region.' : 'Likely weakly felt.'}`,
+            // Michigan Tech UPSeis magnitude scale
+            soWhat: `${props.place || `Lat ${lat.toFixed(2)}, Lon ${lon.toFixed(2)}`}. ` + (
+                mag >= 8 ? 'A great earthquake: it can destroy communities near its centre.'
+                : mag >= 7 ? 'A major earthquake: it can cause serious damage.'
+                : mag >= 6.1 ? 'Strong enough to cause a lot of damage in crowded areas.'
+                : mag >= 5.5 ? 'Enough to cause slight damage to buildings.'
+                : mag >= 2.5 ? 'Often felt, usually with only minor damage.'
+                : 'Usually not felt.') + ' (Michigan Tech magnitude scale)',
             why: drivers,
             forecast,
             confidence: {
@@ -546,18 +562,19 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
         const { precip } = correlationContext(lat, lon);
 
         const drivers = [
-            'Persistent precipitation deficit',
-            precip < 5 ? 'Forecast dry — no relief in 48 h' : `${precip.toFixed(0)} mm rain forecast — limited relief`,
+            'Drought classes come from rainfall, soil moisture, streamflow and local reports, combined weekly by the US Drought Monitor',
         ];
 
-        const forecast = [];
-        if (sev === 'D3' || sev === 'D4') forecast.push('Wildfire ignition probability elevated for weeks');
-        forecast.push('Crop and pasture stress; water-supply pressure mounting');
+        const forecast = weatherLines(null, precip);
+        forecast.push('The US Drought Monitor map is updated every Thursday.');
 
         return {
             title: `${intensity} drought (${sev})`,
             badges: [{ label: sev, color: sev === 'D4' ? '#7f1d1d' : sev === 'D3' ? '#dc2626' : '#f97316' }],
-            soWhat: `${props.county || 'Region'} ${props.state ? ', ' + props.state : ''} in ${intensity.toLowerCase()} drought. ${forecast[0] || ''}`,
+            // The layer carries a class polygon, not a county — naming a
+            // county here meant naming the wrongly-placed one.
+            soWhat: `This area is in ${intensity.toLowerCase()} drought (${sev})` +
+                `${props.valid_date ? `, as assessed ${props.valid_date}` : ''}.`,
             why: drivers,
             forecast,
             confidence: {
@@ -571,33 +588,41 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
         };
     };
 
+    // Only published facts: in this week's eruption report (Smithsonian/USGS via NASA EONET),
+    // an official observatory level (USGS HANS, US volcanoes), or neither. No level is
+    // ever derived from how long ago the last eruption was.
     const volcanoBrief = (props, lat, lon) => {
         const { wind } = correlationContext(lat, lon);
-        const alert = (props.alert_level || 'Normal');
-        const drivers = [`Last eruption: ${props.last_eruption || 'unknown'}`];
-        if (wind) drivers.push(`Wind ${wind.wind_speed.toFixed(0)} km/h ${compass(wind.wind_direction)} — ash would drift ${compass((wind.wind_direction + 180) % 360)}`);
+        const erupting = Number(props.erupting) === 1;
+        const official = String(props.official || '');
+        const status = erupting ? 'Erupting this week' : official ? 'Official level: ' + official.toLowerCase() : 'No official alert level published';
+        const drivers = [`Last known eruption: ${props.last_eruption || 'unknown'} (Smithsonian GVP)`];
+        if (erupting && props.eruption_since) drivers.push(`In the weekly volcanic activity report since ${props.eruption_since}`);
+        if (wind) drivers.push(`Wind ${wind.wind_speed.toFixed(0)} km/h ${compass(wind.wind_direction)}: ash would drift ${compass((wind.wind_direction + 180) % 360)}`);
         const forecast = [];
-        if (alert === 'Warning') forecast.push('Eruption ongoing or imminent — check aviation colour code');
-        else if (alert === 'Watch') forecast.push('Heightened unrest — monitor seismicity');
-        else forecast.push('Background activity — long-term watch');
+        if (official === 'WARNING') forecast.push('Hazardous eruption under way or imminent (official observatory level).');
+        else if (official === 'WATCH') forecast.push('Heightened unrest or a minor eruption (official observatory level).');
+        else if (official === 'ADVISORY') forecast.push('Elevated unrest above background (official observatory level).');
+        if (erupting) forecast.push('Ash advisories for aircraft come from the regional Volcanic Ash Advisory Centre; local warnings from the national observatory.');
+        if (!forecast.length) forecast.push('No eruption is reported this week and no official level is published here. That is not a guarantee: check the national observatory.');
 
         return {
-            title: `${props.name || 'Volcano'} · ${alert}`,
+            title: `${props.name || 'Volcano'} · ${status}`,
             badges: [
-                { label: alert, color: alert === 'Warning' ? '#dc2626' : alert === 'Watch' ? '#f97316' : '#22c55e' },
+                { label: status, color: erupting || official === 'WARNING' ? '#C92A2A' : official === 'WATCH' ? '#E8590C' : official === 'ADVISORY' ? '#B08900' : '#5C677D' },
                 { label: props.volcano_type || 'volcano', color: '#7f1d1d' },
             ],
-            soWhat: `${props.country || 'Volcano'} at ${alert.toLowerCase()} level. ${forecast[0] || ''}`,
+            soWhat: `${props.country || 'Volcano'}. ${forecast[0] || ''}`,
             why: drivers,
             forecast,
             confidence: {
-                source: 'Smithsonian GVP',
-                level: 'inventory',
+                source: erupting ? 'Smithsonian/USGS weekly report (NASA EONET) · Smithsonian GVP' : official ? 'USGS Volcano Hazards Program (HANS) · Smithsonian GVP' : 'Smithsonian GVP inventory',
+                level: erupting || official ? 'reported' : 'inventory',
                 detected: null,
-                fetched: 'static',
+                fetched: 'this session',
             },
             radiusKm: 60,
-            colorAccent: '#ef4444',
+            colorAccent: '#C92A2A',
         };
     };
 
@@ -614,9 +639,11 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
         return {
             title: `AQI ${aqi} · ${intensity}`,
             badges: [{ label: intensity, color: aqi > 200 ? '#7f1d1d' : aqi > 100 ? '#dc2626' : '#f97316' }],
-            soWhat: `Vulnerable groups should reduce outdoor activity. UV ${props.uv_index?.toFixed?.(1) || '--'}.`,
-            why: drivers.length ? drivers : ['Local conditions trapping pollutants'],
-            forecast: [(wind && wind.wind_speed < 8) ? 'Stagnant air — expect persistence' : 'Wind may clear or transport plume'],
+            soWhat: aqi > 100
+                ? 'On the US EPA scale, people with heart or lung conditions, older adults and children should cut back on long or hard activity outdoors.'
+                : 'On the US EPA scale, air at this level is acceptable for most people.',
+            why: drivers.length ? drivers : ['Fine-particle readings from the Open-Meteo air-quality model'],
+            forecast: weatherLines(wind, null),
             confidence: {
                 source: 'Open-Meteo Air Quality',
                 level: 'model grid',
@@ -656,20 +683,20 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
                 <div class="ei-title">${esc(brief.title)}</div>
                 <div class="ei-badges">${badges}</div>
             </div>
-            <div class="ei-sowhat"><b>So what.</b> ${esc(brief.soWhat)}</div>
+            <div class="ei-sowhat"><b>What it means.</b> ${esc(brief.soWhat)}</div>
 
             <div class="ei-section">
-                <div class="ei-section-label">Why it's happening</div>
+                <div class="ei-section-label">What we know</div>
                 <ul class="ei-list">${why}</ul>
             </div>
 
             <div class="ei-section">
-                <div class="ei-section-label">Where it's going (24–48 h)</div>
+                <div class="ei-section-label">What to watch</div>
                 <ul class="ei-list">${forecast}</ul>
             </div>
 
             <div class="ei-section" data-impact-section>
-                <div class="ei-section-label">Who's affected · ${brief.radiusKm} km projected zone</div>
+                <div class="ei-section-label">Places within ${brief.radiusKm} km · OpenStreetMap</div>
                 <div class="ei-impact-loading">Querying OpenStreetMap…</div>
             </div>
 
@@ -910,6 +937,7 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
         window.EcoLensDrawer.renderSelected(html, {
             lat, lon, lng: lon, zoom: 10,
         });
+        try { document.dispatchEvent(new CustomEvent('ecolens:selected', { detail: { hazardType, props, lon, lat, title: brief.title || brief.headline || props.name || props.event || null } })); } catch (e) { /* old engines */ }
         dropSelectedMarker(lat, lon, brief.colorAccent);
 
         // Centre the map on the clicked feature so the user can actually
@@ -925,7 +953,7 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
             map.easeTo({
                 center: [lon, lat],
                 zoom: targetZoom,
-                offset: [-160, 0],
+                offset: document.body.classList.contains('voice') ? [0, 0] : [-160, 0],
                 duration: 900,
                 essential: true,
             });
@@ -937,7 +965,10 @@ out meta center ${radiusKm > 50 ? 1000 : 3000};`;
         const impactSection = root.querySelector('[data-impact-section]');
         const responseSection = root.querySelector('[data-response-section]');
 
-        fetchImpactZone(lat, lon, brief.radiusKm).then(async impact => {
+        if (hazardType === 'earthquakes' && window.QuakeDetail && impactSection) {
+            if (!document.body.classList.contains('mode-understand')) window.QuakeDetail.open(props, lon, lat, impactSection);
+            else impactSection.innerHTML = '';
+        } else fetchImpactZone(lat, lon, brief.radiusKm).then(async impact => {
             if (!impactSection || !root.isConnected) return;
             const loading = impactSection.querySelector('.ei-impact-loading');
             if (loading) loading.remove();

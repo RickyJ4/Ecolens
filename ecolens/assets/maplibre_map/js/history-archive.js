@@ -220,7 +220,9 @@ const HistoryArchive = (function () {
     // Per-day aggregate series for the trailing `days` archived days.
     // Missing/failed days are skipped — callers must check .length before
     // treating the series as a valid baseline.
-    async function getBaseline(type, days, cellKm) {
+    // With onlyCached, only days already reduced on this device count: a day
+    // that is not costs a download of up to 11 MB, too much to do unasked.
+    async function getBaseline(type, days, cellKm, onlyCached) {
         cellKm = cellKm || 100;
         const idx = await getIndex();
         const section = idx && idx.types && idx.types[type];
@@ -229,6 +231,11 @@ const HistoryArchive = (function () {
         const out = [];
         for (const date of available) {
             try {
+                if (onlyCached) {
+                    const have = await idbGet('aggregates', type + ':' + date + ':' + cellKm);
+                    if (have) out.push(have);
+                    continue;
+                }
                 out.push(await getDayAggregate(type, date, cellKm));
             } catch (e) {
                 console.warn('Baseline day skipped', type, date, e.message || e);

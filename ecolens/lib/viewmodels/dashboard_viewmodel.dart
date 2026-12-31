@@ -11,7 +11,7 @@ import 'package:geocoding/geocoding.dart';
 
 class DashboardViewModel extends ChangeNotifier {
   // --- 🔐 PRIVATE STATE ---
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  late final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final DataService _dataService = DataService();
   StreamSubscription? _hotspotSubscription;
 

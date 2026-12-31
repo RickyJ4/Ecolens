@@ -53,6 +53,36 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Story maps on the Community page, made with the builder at /create/.
+    // Only published stories are stored here (drafts stay in the author's
+    // browser), so everything in it is public. Only approved accounts write:
+    // approve one by adding a document at editors/<account id> in the
+    // Firebase Console.
+    function isEditor() {
+      return request.auth != null
+          && exists(/databases/$(database)/documents/editors/$(request.auth.uid));
+    }
+    match /story_maps/{storyId} {
+      allow read: if true;
+      allow create, update: if isEditor()
+          && request.resource.data.keys().hasOnly(['published', 'json'])
+          && request.resource.data.json is string
+          && request.resource.data.published is string;
+      allow delete: if isEditor();
+
+      match /pics/{picId} {
+        allow read: if true;
+        allow create, update: if isEditor()
+            && request.resource.data.keys().hasOnly(['data'])
+            && request.resource.data.data is string;
+        allow delete: if isEditor();
+      }
+    }
+    match /editors/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
     // Deforestation heatmap tiles / aggregations.
     match /deforestation_heatmap/{docId} {
       allow read: if true;

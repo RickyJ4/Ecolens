@@ -1,26 +1,22 @@
 import 'package:ecolens/core/theme.dart';
 import 'package:ecolens/services/places_service.dart';
-import 'package:ecolens/viewmodels/dashboard_viewmodel.dart';
 import 'package:ecolens/viewmodels/navigation_viewmodel.dart';
-import 'package:ecolens/viewmodels/restoration_viewmodel.dart';
-import 'package:ecolens/viewmodels/carbon_calculator_viewmodel.dart';
 import 'package:provider/provider.dart';
 import 'package:ecolens/views/adaptive_map_screen.dart';
 import 'package:ecolens/views/about.dart';
-import 'package:ecolens/views/community_screen.dart';
-import 'package:ecolens/views/insights_screen.dart';
-import 'package:ecolens/views/settings.dart';
-import 'package:ecolens/views/restoration_predictor_screen.dart';
-import 'package:ecolens/views/carbon_calculator_screen.dart';
-import 'package:ecolens/views/simulation_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+
+import 'maplibre_web_bridge_stub.dart'
+    if (dart.library.html) 'maplibre_web_bridge_web.dart' as web_bridge;
+import 'package:ecolens/widgets/site_page_stub.dart'
+    if (dart.library.html) 'package:ecolens/widgets/site_page_web.dart';
 
 class MainLayout extends StatefulWidget {
   final int initialIndex;
 
-  /// When set (deep link `/#/insights?place=<id>` from a map story pin),
-  /// the Insights local lens is re-anchored on that documented place.
+  /// When set (deep link `/#/map?place=<id>`), the map flies to that
+  /// documented place.
   final String? scopePlaceId;
 
   const MainLayout({super.key, this.initialIndex = 0, this.scopePlaceId});
@@ -30,11 +26,8 @@ class MainLayout extends StatefulWidget {
 }
 
 class _MainLayoutState extends State<MainLayout> {
-  final List<Widget> _screens = [
-    const AdaptiveMapScreen(),
-    const CommunityScreen(),
-    const InsightsScreen(),
-  ];
+  /// Community and News load when first opened, not while the map is starting.
+  final Set<int> _opened = {};
 
   @override
   void initState() {
@@ -51,22 +44,16 @@ class _MainLayoutState extends State<MainLayout> {
     });
   }
 
-  /// Resolve a `?place=<id>` deep link against the Places spine and anchor
-  /// the Insights local lens on that geography.
+  /// Resolve a `?place=<id>` deep link against the Places spine and fly the
+  /// map there.
   Future<void> _applyPlaceScope() async {
     final placeId = widget.scopePlaceId;
     if (placeId == null || placeId.isEmpty) return;
     final place = await PlacesService.byId(placeId);
     if (place == null || !mounted) return;
-    context.read<DashboardViewModel>().focusOnPlace(
-          id: place.id,
-          name: place.name,
-          lat: place.lat,
-          lng: place.lon,
-          dek: place.dek,
-          storyUrl: place.storyUrl,
-          country: place.country,
-        );
+    context
+        .read<NavigationViewModel>()
+        .goToMapAt(place.lat, place.lon, label: place.name);
   }
 
   @override
@@ -77,51 +64,53 @@ class _MainLayoutState extends State<MainLayout> {
     // MapLibre page) carries the brand, omnibox and actions — a second
     // AppBar above it would duplicate all three. Other tabs keep it.
     final bool onMapTab = navVm.selectedIndex == 0;
+    _opened.add(navVm.selectedIndex);
 
     return Scaffold(
       backgroundColor: EcoPaper.paper,
       appBar: onMapTab
           ? null
           : AppBar(
-              backgroundColor: EcoPaper.paper,
+              backgroundColor: EcoPaper.paperRaised,
+              surfaceTintColor: Colors.transparent,
               foregroundColor: EcoPaper.ink,
               elevation: 0,
+              scrolledUnderElevation: 0,
               centerTitle: true, // Force center alignment for Android/iOS
               shape: const Border(bottom: BorderSide(color: EcoPaper.rule)),
               title: Row(
                 mainAxisSize: MainAxisSize.min, // Shrinks row to fit content only
                 children: [
-                  Text(
-                    "EcoLens",
-                    style: GoogleFonts.lora(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 20,
-                      color: EcoPaper.ink,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Container(
-                    padding: const EdgeInsets.only(left: 10),
-                    decoration: const BoxDecoration(
-                      border: Border(
-                        left: BorderSide(color: EcoPaper.rule),
+                  EcoPaper.wordmark(size: 21),
+                  if (MediaQuery.sizeOf(context).width >= 420) ...[
+                    const SizedBox(width: 12),
+                    Container(
+                      padding: const EdgeInsets.only(left: 12),
+                      decoration: const BoxDecoration(
+                        border: Border(
+                          left: BorderSide(color: EcoPaper.rule),
+                        ),
+                      ),
+                      child: Text(
+                        "Environmental intelligence",
+                        style: EcoPaper.body(
+                          size: 12.5,
+                          color: EcoPaper.inkSoft,
+                        ).copyWith(fontWeight: FontWeight.w500),
                       ),
                     ),
-                    child: Text(
-                      "ENVIRONMENTAL INTELLIGENCE",
-                      style: GoogleFonts.inter(
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.5,
-                        color: EcoPaper.inkSoft,
-                      ),
-                    ),
-                  ),
+                  ],
                 ],
               ),
             ),
       drawer: _buildDrawer(context), // Pass context for navigation
-      // All three tabs stay mounted. Swapping the body widget tore down
+      // The tabs are embedded pages that swallow taps: while the menu is open
+      // they let them through, so tapping outside the menu closes it.
+      onDrawerChanged: (open) {
+        web_bridge.setWebMapInteractive(!open);
+        setSitePagesInteractive(!open);
+      },
+      // The tabs stay mounted. Swapping the body widget tore down
       // MapLibreMapScreen on every tab change, which reloaded the map iframe
       // (slow) and raced any pending fly-to against a document still loading.
       // IndexedStack keeps the offstage tabs alive and paints only the
@@ -130,7 +119,17 @@ class _MainLayoutState extends State<MainLayout> {
       body: IndexedStack(
         index: navVm.selectedIndex,
         sizing: StackFit.expand,
-        children: _screens,
+        children: [
+          const AdaptiveMapScreen(),
+          if (_opened.contains(1))
+            const SitePage(path: 'community', title: 'Community story maps')
+          else
+            const SizedBox(),
+          if (_opened.contains(2))
+            const SitePage(path: 'news', title: 'Disaster news')
+          else
+            const SizedBox(),
+        ],
       ),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
@@ -141,11 +140,12 @@ class _MainLayoutState extends State<MainLayout> {
           currentIndex: navVm.selectedIndex,
           onTap: (index) => navVm.setIndex(index),
           backgroundColor: Colors.transparent,
-          selectedItemColor: EcoPaper.survey,
+          selectedItemColor: EcoPaper.navy,
           unselectedItemColor: EcoPaper.inkFaint,
-          selectedLabelStyle:
-              GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600),
-          unselectedLabelStyle: GoogleFonts.inter(fontSize: 11),
+          selectedLabelStyle: GoogleFonts.plusJakartaSans(
+              fontSize: 12, fontWeight: FontWeight.w700),
+          unselectedLabelStyle: GoogleFonts.plusJakartaSans(
+              fontSize: 12, fontWeight: FontWeight.w500),
           type: BottomNavigationBarType.fixed,
           elevation: 0,
           items: const [
@@ -159,7 +159,7 @@ class _MainLayoutState extends State<MainLayout> {
             ),
             BottomNavigationBarItem(
               icon: Icon(Icons.newspaper_outlined),
-              label: 'Environmental News',
+              label: 'News',
             ),
           ],
         ),
@@ -169,7 +169,7 @@ class _MainLayoutState extends State<MainLayout> {
 
   Widget _buildDrawer(BuildContext context) {
     return Drawer(
-      backgroundColor: EcoPaper.paper,
+      backgroundColor: EcoPaper.paperRaised,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.zero,
         side: BorderSide(color: EcoPaper.rule),
@@ -178,100 +178,37 @@ class _MainLayoutState extends State<MainLayout> {
         padding: EdgeInsets.zero,
         children: [
           Container(
-            padding: const EdgeInsets.fromLTRB(20, 48, 20, 18),
+            padding: const EdgeInsets.fromLTRB(20, 40, 8, 20),
             decoration: const BoxDecoration(
               color: EcoPaper.paperRaised,
-              border: Border(bottom: BorderSide(color: EcoPaper.ink)),
+              border: Border(bottom: BorderSide(color: EcoPaper.rule)),
             ),
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  "EcoLens",
-                  style: GoogleFonts.lora(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                    color: EcoPaper.ink,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      EcoPaper.wordmark(size: 26),
+                      const SizedBox(height: 6),
+                      Text(
+                        "Environmental intelligence",
+                        style: EcoPaper.body(size: 13, color: EcoPaper.inkSoft)
+                            .copyWith(fontWeight: FontWeight.w500),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  "ENVIRONMENTAL INTELLIGENCE",
-                  style: GoogleFonts.inter(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.5,
-                    color: EcoPaper.inkSoft,
-                  ),
+                IconButton(
+                  tooltip: 'Close the menu',
+                  icon: const Icon(Icons.close, color: EcoPaper.inkSoft),
+                  onPressed: () => Navigator.pop(context),
                 ),
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(left: 20, top: 18, bottom: 4),
-            child: Text(
-              'PROFESSIONAL TOOLS',
-              style: GoogleFonts.inter(
-                color: EcoPaper.inkFaint,
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.4,
-              ),
-            ),
-          ),
-          _drawerItem(
-            context,
-            icon: Icons.eco_outlined,
-            title: "Restoration Predictor",
-            subtitle: "Predict restoration success",
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => ChangeNotifierProvider(
-                  create: (_) => RestorationViewModel(),
-                  child: const RestorationPredictorScreen(),
-                ),
-              ),
-            ),
-          ),
-          _drawerItem(
-            context,
-            icon: Icons.account_balance_outlined,
-            title: "Carbon Calculator",
-            subtitle: "Calculate carbon credit value",
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => ChangeNotifierProvider(
-                  create: (_) => CarbonCalculatorViewModel(),
-                  child: const CarbonCalculatorScreen(),
-                ),
-              ),
-            ),
-          ),
-          _drawerItem(
-            context,
-            icon: Icons.science_outlined,
-            title: "Hazard Simulation",
-            subtitle: "Run what-if scenarios & impact analysis",
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => const SimulationScreen()),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            child: Divider(color: EcoPaper.rule, height: 1, thickness: 1),
-          ),
-          _drawerItem(
-            context,
-            icon: Icons.settings_outlined,
-            title: "Settings",
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => const SettingsScreen()),
-            ),
-          ),
+          const SizedBox(height: 8),
           _drawerItem(
             context,
             icon: Icons.info_outline,
@@ -297,7 +234,7 @@ class _MainLayoutState extends State<MainLayout> {
       leading: Icon(icon, color: EcoPaper.inkSoft, size: 22),
       title: Text(
         title,
-        style: GoogleFonts.inter(
+        style: GoogleFonts.plusJakartaSans(
           color: EcoPaper.ink,
           fontSize: 14,
           fontWeight: FontWeight.w600,
@@ -307,7 +244,7 @@ class _MainLayoutState extends State<MainLayout> {
           ? null
           : Text(
               subtitle,
-              style: GoogleFonts.inter(color: EcoPaper.inkFaint, fontSize: 11),
+              style: GoogleFonts.plusJakartaSans(color: EcoPaper.inkFaint, fontSize: 11),
             ),
       onTap: () {
         Navigator.pop(context); // Close drawer first

@@ -1,0 +1,90 @@
+"""Cut the GEM Global Active Faults file into 10-degree cells the map can load
+on demand. Source: GEMScienceTools/gem-global-active-faults (CC BY-SA 4.0).
+Usage: python -I build_faults.py <gaf.json> <out_dir>
+"""
+import json, math, os, sys
+
+src, out = sys.argv[1], sys.argv[2]
+os.makedirs(out, exist_ok=True)
+d = json.load(open(src, encoding='utf-8'))
+
+KIND = {  # slip type -> short plain group used for colour and words
+    'Normal': 'apart', 'Normal-Dextral': 'apart', 'Normal-Sinistral': 'apart', 'Normal-Strike-Slip': 'apart',
+    'Dextral-Normal': 'apart', 'Sinistral-Normal': 'apart', 'Spreading_Ridge': 'ridge',
+    'Reverse': 'together', 'Reverse-Strike-Slip': 'together', 'Reverse-Dextral': 'together', 'Reverse-Sinistral': 'together',
+    'Dextral-Reverse': 'together', 'Sinistral-Reverse': 'together', 'Thrust': 'together', 'Anticline': 'together',
+    'Blind_Thrust': 'together', 'Syncline': 'together',
+    'Subduction_Thrust': 'subduction',
+    'Dextral': 'sideways', 'Sinistral': 'sideways', 'Strike-Slip': 'sideways',
+    'Dextral_Transform': 'sideways', 'Sinistral_Transform': 'sideways',
+}
+
+
+def first_num(s):
+    """'(1.55,0.8,2.22)' -> 1.55 (preferred value); None when empty."""
+    if not s:
+        return None
+    try:
+        v = str(s).strip('()').split(',')[0]
+        return round(float(v), 2) if v else None
+    except ValueError:
+        return None
+
+
+def dp(pts, tol):
+    """Douglas-Peucker in degrees."""
+    if len(pts) < 3:
+        return pts
+    (x1, y1), (x2, y2) = pts[0], pts[-1]
+    dx, dy = x2 - x1, y2 - y1
+    L = math.hypot(dx, dy) or 1e-12
+    best, bi = -1, 0
+    for i in range(1, len(pts) - 1):
+        x, y = pts[i]
+        dist = abs(dy * x - dx * y + x2 * y1 - y2 * x1) / L
+        if dist > best:
+            best, bi = dist, i
+    if best <= tol:
+        return [pts[0], pts[-1]]
+    return dp(pts[:bi + 1], tol)[:-1] + dp(pts[bi:], tol)
+
+
+cells, n_in, n_v = {}, 0, 0
+for f in d['features']:
+    g = f.get('geometry') or {}
+    if g.get('type') != 'LineString' or len(g['coordinates']) < 2:
+        continue
+    p = f.get('properties') or {}
+    pts = [(round(c[0], 4), round(c[1], 4)) for c in g['coordinates']]
+    pts = dp(pts, 0.002)
+    n_in += 1
+    n_v += len(pts)
+    slip = p.get('slip_type') or ''
+    props = {'k': KIND.get(slip, 'other'), 't': slip.replace('_', ' ')}
+    if p.get('name'):
+        props['n'] = p['name']
+    r = first_num(p.get('net_slip_rate'))
+    if r is not None:
+        props['r'] = r
+    if p.get('catalog_name'):
+        props['c'] = p['catalog_name']
+    feat = {'type': 'Feature', 'properties': props, 'geometry': {'type': 'LineString', 'coordinates': [list(x) for x in pts]}}
+    xs = [x for x, _ in pts]
+    ys = [y for _, y in pts]
+    for cx in range(int(math.floor(min(xs) / 10)), int(math.floor(max(xs) / 10)) + 1):
+        for cy in range(int(math.floor(min(ys) / 10)), int(math.floor(max(ys) / 10)) + 1):
+            cells.setdefault((cx * 10, cy * 10), []).append(feat)
+
+index = []
+total = 0
+for (x, y), feats in sorted(cells.items()):
+    name = f'{x}_{y}.json'
+    raw = json.dumps({'type': 'FeatureCollection', 'features': feats}, separators=(',', ':'))
+    open(os.path.join(out, name), 'w', encoding='utf-8', newline='').write(raw)
+    total += len(raw)
+    index.append([x, y, len(feats)])
+json.dump({'source': 'GEM Global Active Faults Database (Styron & Pagani 2020), github.com/GEMScienceTools/gem-global-active-faults',
+           'licence': 'CC BY-SA 4.0', 'cell_deg': 10, 'faults': n_in, 'cells': index},
+          open(os.path.join(out, 'index.json'), 'w', encoding='utf-8', newline=''), separators=(',', ':'))
+print(n_in, 'faults', n_v, 'vertices', len(cells), 'cells', round(total / 1e6, 2), 'MB total, largest',
+      max(os.path.getsize(os.path.join(out, f'{x}_{y}.json')) for (x, y) in cells) // 1000, 'KB')

@@ -63,22 +63,6 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         "Tap any marker to see species, carbon data & restoration cost",
         "Use the Analysis Toolbar for spatial calculations",
         "Tap 'EXPERIENCE' on a card for immersive AR storytelling",
-        "Open 'ENVIRONMENTAL NEWS' for the live GDACS alert wire",
-      ],
-    ),
-    OnboardingPage(
-      title: "Environmental News",
-      subtitle: "The live alert wire",
-      description:
-          "Every alert on the GDACS wire, refreshed every 15 minutes: earthquakes, floods, cyclones, wildfires, droughts and volcanoes, each with its published alert level, severity and report. Questions the map cannot settle on its own land here as full findings.",
-      icon: Icons.auto_graph,
-      color: EcoPaper.survey,
-      gradient: const [EcoPaper.survey, EcoPaper.survey],
-      tutorialSteps: [
-        "Select a hotspot from the map, then visit Insights tab",
-        "View historical deforestation trends with charts",
-        "See AI predictions for future forest loss",
-        "Explore restoration scenarios and carbon projections",
       ],
     ),
     OnboardingPage(
@@ -256,7 +240,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                     },
                     child: Text(
                       "SKIP",
-                      style: GoogleFonts.inter(
+                      style: GoogleFonts.plusJakartaSans(
                         color: EcoPaper.inkFaint,
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
@@ -296,7 +280,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                           border: Border.all(color: EcoPaper.rule),
                           boxShadow: const [
                             BoxShadow(
-                              color: Color(0x1A232019),
+                              color: Color(0x1A1A2B1F),
                               offset: Offset(3, 3),
                               blurRadius: 0,
                             ),
@@ -354,7 +338,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                       const SizedBox(width: 8),
                       Text(
                         'How to use',
-                        style: GoogleFonts.inter(
+                        style: GoogleFonts.plusJakartaSans(
                           color: EcoPaper.ink,
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
@@ -460,7 +444,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 children: [
                   Text(
                     isLastPage ? "GET STARTED" : "CONTINUE",
-                    style: GoogleFonts.inter(
+                    style: GoogleFonts.plusJakartaSans(
                       fontWeight: FontWeight.bold,
                       fontSize: 15,
                       letterSpacing: 1,

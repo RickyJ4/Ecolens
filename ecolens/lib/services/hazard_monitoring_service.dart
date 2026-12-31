@@ -26,8 +26,8 @@ class HazardMonitoringService {
   // ─────────────────────────────────────────────────────────────
   // Firebase references
   // ─────────────────────────────────────────────────────────────
-  final FirebaseFunctions _functions = FirebaseFunctions.instance;
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  late final FirebaseFunctions _functions = FirebaseFunctions.instance;
+  late final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   // ─────────────────────────────────────────────────────────────
   // Cache storage
